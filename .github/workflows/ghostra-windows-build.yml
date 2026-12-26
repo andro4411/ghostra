@@ -1,0 +1,115 @@
+name: GHOSTRA Windows Installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/ghostra-windows-build.yml"
+      - "*.ts"
+      - "**/*.ts"
+      - "*.mjs"
+      - "**/*.mjs"
+      - "package.json"
+      - "bun.lock"
+      - "bun.lockb"
+      - "src-tauri/**"
+      - "scripts/**"
+      - "agent/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghostra-windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-installer:
+    name: Build GHOSTRA for Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.21
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.89
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "NSIS installation failed" }
+
+      - name: Install JavaScript dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run TypeScript checks
+        run: bun run typecheck
+
+      - name: Run test suite
+        run: bun test
+
+      - name: Prepare Windows Chromium bundle
+        run: bun scripts/prepare-windows-bundle.ts
+
+      - name: Build and verify Windows installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $artifact = Join-Path $env:GITHUB_WORKSPACE "artifacts"
+          New-Item -ItemType Directory -Path $artifact -Force | Out-Null
+          & .\scripts\build-windows-installer.ps1 -Flavor full -OutputDirectory $artifact
+          if ($LASTEXITCODE -ne 0) { throw "GHOSTRA installer build failed" }
+
+          $built = Join-Path $artifact "GHOSTRA_0.0.1_x64-offline-setup.exe"
+          if (-not (Test-Path -LiteralPath $built -PathType Leaf)) {
+            throw "Expected GHOSTRA offline installer was not created"
+          }
+          $installer = Join-Path $artifact "GHOSTRA-Setup.exe"
+          Copy-Item -LiteralPath $built -Destination $installer -Force
+
+          $stream = [IO.File]::OpenRead($installer)
+          try {
+            if ($stream.ReadByte() -ne 0x4d -or $stream.ReadByte() -ne 0x5a) {
+              throw "GHOSTRA-Setup.exe is not a valid Windows PE executable"
+            }
+          } finally {
+            $stream.Dispose()
+          }
+
+          $sha = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  GHOSTRA-Setup.exe" | Set-Content -LiteralPath (Join-Path $artifact "SHA256SUMS.txt") -Encoding ascii
+          [ordered]@{
+            product = "GHOSTRA"
+            version = "0.0.1"
+            platform = "windows-x64"
+            installer = "GHOSTRA-Setup.exe"
+            bytes = (Get-Item -LiteralPath $installer).Length
+            sha256 = $sha
+            sourceCommit = $env:GITHUB_SHA
+          } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $artifact "build-info.json") -Encoding utf8
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GHOSTRA-Windows-x64
+          path: |
+            artifacts/GHOSTRA-Setup.exe
+            artifacts/SHA256SUMS.txt
+            artifacts/build-info.json
+          if-no-files-found: error
+          retention-days: 14

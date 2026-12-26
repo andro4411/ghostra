@@ -127,7 +127,7 @@ test("sparse same-id re-import updates only present fields and preserves identit
 
 test("legacy Firefox exports become Chromium before persistence and retain account and session data", async () => {
   const text = [
-    REC("legacy-firefox"),
+    REC("legacy-firefox").replace(/\n\*{18}$/, ""),
     "username=legacy-user",
     "password=legacy-pass",
     "email=legacy@example.com",

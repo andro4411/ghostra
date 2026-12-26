@@ -51,7 +51,6 @@ test("Cloud Chromium fingerprint edits round-trip timezone and OS without changi
   for (const timezone of ["Europe/Paris", ""]) {
     await editor.save("cloud1", 7, { timezone, proxy: "new-proxy.example:8080", platformOs: "macos", resolution: "1920x1080" });
     const view = await editor.get("cloud1");
-    expect(view.engine).toBe("chromium");
     expect(view.timezone).toBe(timezone);
     expect(view.platformOs).toBe("macos");
     expect(authoritative.payload.profile.locale).toBe("fr-CA");

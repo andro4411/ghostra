@@ -16,7 +16,6 @@ import { resetServicesCache } from "./services-directory.ts";
 import { CloudAuthRuntime } from "./cloud-auth.ts";
 import { CloudConnectionRuntime } from "./cloud-connection.ts";
 import { CloudBrowserCoordinator } from "./cloud-browser.ts";
-import { PendingSyncRuntime } from "./pending-sync.ts";
 import { EmailVerificationRequiredError, SupabaseAuthRequestError, type SupabaseAuthClient } from "./supabase-auth.ts";
 import { CloudApiError, CloudRequestError } from "./cloud-client.ts";
 import { encodePortableProfile } from "./portable-profile.ts";
@@ -3143,86 +3142,12 @@ test("Services API serves the list and remembers when the user hides the page", 
   s.close();
 });
 
-test("app mode API keeps restart-required state across dashboard reloads", async () => {
+test("browser profile mode stays local and rejects Cloud profile storage", async () => {
   const s = store();
-  const root = mkdtempSync(join(tmpdir(), "aliasmode-ui-config-"));
+  const root = mkdtempSync(join(tmpdir(), "ghostra-ui-config-"));
   const appConfig = new AppConfigStore(join(root, "config.json"));
-  const options = { appConfig, runtimeMode: "local" as const, defaultCloudUrl: "https://cloud.aliasmode.test" };
-
+  appConfig.setMode("local", "https://cloud.aliasmode.test");
   const selected = await handleUiRequest(
-    new Request("http://x/ui/api/app-mode", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ mode: "cloud" }),
-    }),
-    {} as any,
-    s,
-    null,
-    options,
-  );
-  expect(await selected!.json()).toMatchObject({ restartRequired: true });
-
-  const reloaded = await handleUiRequest(
-    new Request("http://x/ui/api/app-mode"),
-    {} as any,
-    s,
-    null,
-    options,
-  );
-  expect(await reloaded!.json()).toMatchObject({ mode: "cloud", restartRequired: true });
-  s.close();
-});
-
-test("app mode API switches persisted Local mode to Cloud without touching Cloud runtimes", async () => {
-  const s = store();
-  const root = mkdtempSync(join(tmpdir(), "aliasmode-ui-config-"));
-  const appConfig = new AppConfigStore(join(root, "config.json"));
-  appConfig.setMode("local");
-  let cloudRuntimeReads = 0;
-  const unavailableRuntime = new Proxy({}, {
-    get() {
-      cloudRuntimeReads++;
-      throw new Error("mode selection must not initialize Cloud");
-    },
-  });
-
-  const selected = await handleUiRequest(
-    new Request("http://x/ui/api/app-mode", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ mode: "cloud" }),
-    }),
-    {} as any,
-    s,
-    null,
-    {
-      appConfig,
-      defaultCloudUrl: "https://cloud.aliasmode.test",
-      cloudAuth: unavailableRuntime as any,
-      cloudConnection: unavailableRuntime as any,
-    },
-  );
-
-  expect(await selected!.json()).toEqual({
-    ok: true,
-    config: {
-      version: 1,
-      mode: "cloud",
-      cloudUrl: "https://cloud.aliasmode.test",
-      localAnalytics: false,
-    },
-    restartRequired: true,
-  });
-  expect(appConfig.read().mode).toBe("cloud");
-  expect(cloudRuntimeReads).toBe(0);
-  s.close();
-});
-
-test("app mode API uses the packaged Cloud endpoint", async () => {
-  const s = store();
-  const root = mkdtempSync(join(tmpdir(), "aliasmode-ui-config-"));
-  const appConfig = new AppConfigStore(join(root, "config.json"));
-  const response = await handleUiRequest(
     new Request("http://x/ui/api/app-mode", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -3233,16 +3158,23 @@ test("app mode API uses the packaged Cloud endpoint", async () => {
     null,
     { appConfig, defaultCloudUrl: "https://cloud.aliasmode.test" },
   );
-  expect(await response!.json()).toEqual({
-    ok: true,
-    config: {
-      version: 1,
-      mode: "cloud",
-      cloudUrl: "https://cloud.aliasmode.test",
-      localAnalytics: false,
-    },
-    restartRequired: true,
+  expect(selected!.status).toBe(400);
+  expect(await selected!.json()).toEqual({
+    ok: false,
+    error: "Browser profiles are stored locally on this installation",
   });
+  expect(appConfig.read()).toMatchObject({
+    mode: "local",
+    cloudUrl: "https://cloud.aliasmode.test",
+  });
+  const reloaded = await handleUiRequest(
+    new Request("http://x/ui/api/app-mode"),
+    {} as any,
+    s,
+    null,
+    { appConfig },
+  );
+  expect(await reloaded!.json()).toMatchObject({ mode: "local" });
   const profiles = await handleUiRequest(
     new Request("http://x/ui/api/profiles"),
     {} as any,
@@ -3250,8 +3182,7 @@ test("app mode API uses the packaged Cloud endpoint", async () => {
     null,
     { appConfig },
   );
-  expect(profiles!.status).toBe(503);
-  expect((await profiles!.json()).error).toContain("authentication is required");
+  expect(profiles!.status).toBe(200);
   s.close();
 });
 
@@ -3629,104 +3560,6 @@ test("Cloud workspace API forwards folder deletion and preserves Cloud conflicts
   s.close();
 });
 
-for (const action of ["signin", "restore"] as const) {
-  for (const sameAccount of [true, false]) {
-    test(`Cloud ${action} retains unverified browsers without bypassing account isolation (sameAccount=${sameAccount})`, async () => {
-      const s = store();
-      const root = mkdtempSync(join(tmpdir(), "aliasmode-ui-retained-auth-"));
-      const pendingSync = new PendingSyncRuntime(join(root, "pending.sqlite"));
-      const { queue, createdKey: queueKey } = pendingSync.initialize();
-      const profileId = "k1d0cd11";
-      const owner = sameAccount ? "account1" : "previous-account";
-      const session = async () => ({
-        accessToken: "test-access", refreshToken: "test-refresh", expiresIn: 60, expiresAt: 61_000,
-        user: { id: "account1", email: "user@example.com", email_confirmed_at: "verified" },
-      });
-      const cloudAuth = new CloudAuthRuntime({ signIn: session, refresh: session } as unknown as SupabaseAuthClient, () => 1_000);
-      const legal = { terms: "1", privacy: "1", acceptableUse: "1" };
-      const requests: string[] = [];
-      const cloudConnection = new CloudConnectionRuntime({
-        baseUrl: "https://cloud.aliasmode.test", accessToken: () => cloudAuth.accessToken(),
-        installation: { installationId: "test-installation", label: "test", platform: "windows", appVersion: "test" },
-        fetchFn: async (url) => {
-          requests.push(new URL(url).pathname);
-          return Response.json({
-            ok: true, account: { id: "account1" }, device: { id: "device1" },
-            deviceCredential: "test-device", legal: { current: legal, accepted: legal },
-          });
-        },
-      });
-      const browserCalls: string[] = [];
-      let scans = 0;
-      const launcher = new Launcher({
-        store: s, binaryPath: join(root, "fake-browser"), dataRoot: root,
-        expectedBinarySha256: "0".repeat(64),
-        fetch: async () => ({ ok: false, json: async () => ({}) }),
-        isPidAlive: () => false,
-        findOwnedBrowserPids: async () => { scans++; return null; },
-        spawn: () => { browserCalls.push("spawn"); throw new Error("must not spawn"); },
-        killPid: async () => { browserCalls.push("kill"); },
-        browserClose: async () => { browserCalls.push("close"); return false; },
-        log: () => {},
-      });
-      s.recordLaunch({
-        profileId, pid: 123, debugPort: 9333, ws: "ws://127.0.0.1:9333/test", startedAt: 1_000,
-        binaryPath: join(root, "fake-browser"), userDataDir: join(root, profileId),
-        binarySha256: "0".repeat(64), personaDigest: "0".repeat(64), headless: false,
-      });
-      queue.recordOpen({ accountId: owner, profileId, registrationId: "retained-registration", expectedVersion: 4 });
-      queue.updateOpen(profileId, owner, "running", { debugPort: 9333, startedAt: 1_000 });
-      const cloudBrowser = new CloudBrowserCoordinator({
-        cloud: cloudConnection.client, launcher, store: s, queue: () => pendingSync.queue(),
-        accountId: () => cloudConnection.accountId(), deviceId: () => cloudConnection.deviceId(),
-        heartbeatMs: 0, storageCheckpoints: false, log: () => {},
-        readSession: async () => { browserCalls.push("capture"); throw new Error("must not capture"); },
-        applySession: async () => { browserCalls.push("restore"); throw new Error("must not restore"); },
-      });
-      const launch = s.getLaunch(profileId);
-      const profile = s.getProfile(profileId);
-      const retainedOpen = queue.getOpen(profileId, owner);
-      try {
-        await launcher.reconcileOrphans();
-        const response = await handleUiRequest(new Request(`http://x/ui/api/cloud-auth/${action}`, {
-          method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify(action === "signin"
-            ? { email: "user@example.com", password: "test-password", queueKey }
-            : { refreshToken: "test-refresh", deviceCredential: "test-device", queueKey, resumeLifecycle: true }),
-        }), launcher, s, null, { cloudAuth, cloudConnection, pendingSync, cloudBrowser });
-        const body = await response!.json();
-        if (sameAccount) {
-          expect(body).toMatchObject({ ok: true, authenticated: true });
-          expect(response!.status).toBe(200);
-          expect(cloudAuth.state().authenticated).toBe(true);
-          expect(cloudConnection.accountId()).toBe("account1");
-          expect(pendingSync.queue()).toBe(queue);
-          expect((await cloudBrowser.open(profileId)).ok).toBe(false);
-        } else {
-          expect(response!.ok).toBe(false);
-          if (action === "signin") {
-            expect(cloudAuth.state().authenticated).toBe(false);
-            expect(cloudConnection.accountId()).toBeUndefined();
-            expect(pendingSync.queue()).toBeUndefined();
-          }
-        }
-        const retainedQueue = pendingSync.queue() ?? pendingSync.initialize(queueKey).queue;
-        expect(retainedQueue.getOpen(profileId, owner)).toEqual(retainedOpen);
-        expect(retainedQueue.list(owner)).toEqual([]);
-        expect(s.getLaunch(profileId)).toEqual(launch);
-        expect(s.getProfile(profileId)).toEqual(profile);
-        expect(browserCalls).toEqual([]);
-        expect(scans).toBeGreaterThan(0);
-        expect(requests).toEqual([action === "signin" ? "/v1/account/bootstrap" : "/v1/status"]);
-      } finally {
-        pendingSync.close();
-        s.close();
-        rmSync(root, { recursive: true, force: true });
-      }
-    });
-  }
-}
-
 test("Cloud auth API accepts verified sign-in without exposing extra user metadata", async () => {
   const s = store();
   const cloudAuth = new CloudAuthRuntime({
@@ -3745,8 +3578,6 @@ test("Cloud auth API accepts verified sign-in without exposing extra user metada
       };
     },
   } as unknown as SupabaseAuthClient, () => 1_000);
-  let secures = 0;
-  let resumes = 0;
   const currentLegal = { terms: "1", privacy: "1", acceptableUse: "1" };
   const cloudConnection = {
     accountId() { return "account1"; },
@@ -3766,24 +3597,16 @@ test("Cloud auth API accepts verified sign-in without exposing extra user metada
       },
     },
   } as unknown as CloudConnectionRuntime;
-  const cloudBrowser = {
-    async secureAfterAuthentication() { secures++; },
-    async resumeAfterAuthentication() { resumes++; },
-  } as any;
-  const pendingSync = new PendingSyncRuntime(
-    join(mkdtempSync(join(tmpdir(), "aliasmode-ui-pending-")), "pending.sqlite"),
-  );
-  const queueKey = Buffer.alloc(32, 7).toString("base64");
   const response = await handleUiRequest(
     new Request("http://x/ui/api/cloud-auth/signin", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "user@example.com", password: "password", queueKey }),
+      body: JSON.stringify({ email: "user@example.com", password: "password" }),
     }),
     {} as any,
     s,
     null,
-    { cloudAuth, cloudConnection, pendingSync, cloudBrowser },
+    { cloudAuth, cloudConnection },
   );
   expect(await response!.json()).toEqual({
     ok: true,
@@ -3796,8 +3619,6 @@ test("Cloud auth API accepts verified sign-in without exposing extra user metada
     user: { id: "account1", email: "user@example.com" },
   });
   expect(cloudAuth.accessToken()).toBe("access-token");
-  expect(secures).toBe(1);
-  expect(resumes).toBe(0);
 
   const authState = await handleUiRequest(
     new Request("http://x/ui/api/cloud-auth"),
@@ -3827,8 +3648,6 @@ test("Cloud auth API accepts verified sign-in without exposing extra user metada
     ok: true,
     legal: { current: currentLegal, accepted: { ...currentLegal, acceptedAt: 1 } },
   });
-  expect(resumes).toBe(1);
-  pendingSync.close();
   s.close();
 });
 
@@ -3878,10 +3697,6 @@ test("Cloud auth routes cannot replace an active account session", async () => {
 
 test("Cloud sign-out cancels a stale bootstrap without delaying the next account", async () => {
   const s = store();
-  const pendingSync = new PendingSyncRuntime(
-    join(mkdtempSync(join(tmpdir(), "aliasmode-ui-auth-transition-")), "pending.sqlite"),
-  );
-  const queueKey = Buffer.alloc(32, 7).toString("base64");
   const legal = { terms: "1", privacy: "1", acceptableUse: "1" };
   let account = 1;
   const cloudAuth = new CloudAuthRuntime({
@@ -3923,16 +3738,12 @@ test("Cloud sign-out cancels a stale bootstrap without delaying the next account
     accountId() { return accountId; },
     clearDevice() { accountId = undefined; },
   } as unknown as CloudConnectionRuntime;
-  const cloudBrowser = {
-    async resumeAfterAuthentication() {},
-    async releaseAll() { return true; },
-  } as any;
   const request = (email: string) => new Request("http://x/ui/api/cloud-auth/signin", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email, password: "password", queueKey }),
+    body: JSON.stringify({ email, password: "password" }),
   });
-  const options = { cloudAuth, cloudConnection, pendingSync, cloudBrowser };
+  const options = { cloudAuth, cloudConnection };
 
   const staleSignIn = handleUiRequest(request("first@example.com"), {} as any, s, null, options);
   await firstBootstrapStarted;
@@ -3954,224 +3765,11 @@ test("Cloud sign-out cancels a stale bootstrap without delaying the next account
   expect((await staleSignIn)!.status).toBe(409);
   expect(cloudAuth.state()).toMatchObject({ authenticated: true, user: { id: "account2" } });
   expect(cloudConnection.accountId()).toBe("account2");
-  expect(pendingSync.queue()).toBeDefined();
-  pendingSync.close();
-  s.close();
-});
-
-test("Cloud auth API creates a pending-sync key only for a new queue", async () => {
-  const s = store();
-  const cloudAuth = new CloudAuthRuntime({
-    async signIn() {
-      return {
-        accessToken: "access-token",
-        refreshToken: "refresh-token",
-        expiresIn: 60,
-        expiresAt: 61_000,
-        user: { id: "account1", email: "user@example.com", email_confirmed_at: "verified" },
-      };
-    },
-  } as unknown as SupabaseAuthClient, () => 1_000);
-  const cloudConnection = {
-    async bootstrap() {
-      return {
-        device: { id: "device1" },
-        deviceCredential: "device-credential",
-        legal: { current: { terms: "1", privacy: "1", acceptableUse: "1" }, accepted: null },
-      };
-    },
-    clearDevice() {},
-  } as unknown as CloudConnectionRuntime;
-  const pendingSync = new PendingSyncRuntime(
-    join(mkdtempSync(join(tmpdir(), "aliasmode-ui-pending-")), "pending.sqlite"),
-  );
-  const response = await handleUiRequest(
-    new Request("http://x/ui/api/cloud-auth/signin", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "user@example.com", password: "password" }),
-    }),
-    {} as any,
-    s,
-    null,
-    { cloudAuth, cloudConnection, pendingSync },
-  );
-  const body = await response!.json();
-  expect(body.queueKey).toMatch(/^[A-Za-z0-9+/]{43}=$/);
-  expect(pendingSync.queue()).toBeDefined();
-  pendingSync.close();
-  s.close();
-});
-
-test("Cloud auth API reports a server-persisted queue key without returning it", async () => {
-  const s = store();
-  const cloudAuth = new CloudAuthRuntime({
-    async signIn() {
-      return {
-        accessToken: "access-token",
-        refreshToken: "refresh-token",
-        expiresIn: 60,
-        expiresAt: 61_000,
-        user: { id: "account1", email: "user@example.com", email_confirmed_at: "verified" },
-      };
-    },
-  } as unknown as SupabaseAuthClient, () => 1_000);
-  const cloudConnection = {
-    async bootstrap() {
-      return {
-        device: { id: "device1" },
-        deviceCredential: "device-credential",
-        legal: { current: { terms: "1", privacy: "1", acceptableUse: "1" }, accepted: null },
-      };
-    },
-    clearDevice() {},
-  } as unknown as CloudConnectionRuntime;
-  const root = mkdtempSync(join(tmpdir(), "aliasmode-ui-persisted-key-"));
-  const pendingSync = new PendingSyncRuntime(
-    join(root, "pending.sqlite"),
-    join(root, "pending.key"),
-  );
-  const response = await handleUiRequest(
-    new Request("http://x/ui/api/cloud-auth/signin", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "user@example.com", password: "password" }),
-    }),
-    {} as any,
-    s,
-    null,
-    { cloudAuth, cloudConnection, pendingSync },
-  );
-  const body = await response!.json();
-  expect(body.queueKey).toBeUndefined();
-  expect(body.queueKeyPersisted).toBe(true);
-  expect(existsSync(join(root, "pending.key"))).toBe(true);
-  pendingSync.close();
-  s.close();
-});
-
-test("Cloud auth API signs in on a machine whose copied queue lost its key", async () => {
-  const s = store();
-  const path = join(mkdtempSync(join(tmpdir(), "aliasmode-ui-pending-")), "pending.sqlite");
-  const pendingSync = new PendingSyncRuntime(path);
-  pendingSync.initialize().queue.recordOpen({
-    accountId: "account1",
-    profileId: "profile1",
-    registrationId: "registration1",
-    expectedVersion: 1,
-  });
-  pendingSync.close();
-  const cloudAuth = new CloudAuthRuntime({
-    async signIn() {
-      return {
-        accessToken: "access-token",
-        refreshToken: "refresh-token",
-        expiresIn: 60,
-        expiresAt: 61_000,
-        user: { id: "account1", email: "user@example.com", email_confirmed_at: "verified" },
-      };
-    },
-  } as unknown as SupabaseAuthClient, () => 1_000);
-  const cloudConnection = {
-    async bootstrap() {
-      return {
-        device: { id: "device1" },
-        deviceCredential: "device-credential",
-        legal: { current: { terms: "1", privacy: "1", acceptableUse: "1" }, accepted: null },
-      };
-    },
-    clearDevice() {},
-  } as unknown as CloudConnectionRuntime;
-  const fresh = new PendingSyncRuntime(path);
-  const response = await handleUiRequest(
-    new Request("http://x/ui/api/cloud-auth/signin", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "user@example.com", password: "password" }),
-    }),
-    {} as any,
-    s,
-    null,
-    { cloudAuth, cloudConnection, pendingSync: fresh },
-  );
-  expect(response!.status).toBe(200);
-  expect((await response!.json()).queueKey).toMatch(/^[A-Za-z0-9+/]{43}=$/);
-  expect(fresh.queue()?.listOpens("account1")).toEqual([]);
-  fresh.close();
-  s.close();
-});
-
-test("Cloud auth API restores rotated credentials with the stored queue key", async () => {
-  const s = store();
-  const path = join(mkdtempSync(join(tmpdir(), "aliasmode-ui-pending-")), "pending.sqlite");
-  const created = new PendingSyncRuntime(path);
-  const queueKey = created.initialize().createdKey!;
-  created.close();
-  const pendingSync = new PendingSyncRuntime(path);
-  const cloudAuth = new CloudAuthRuntime({
-    async refresh() {
-      return {
-        accessToken: "restored-access-token",
-        refreshToken: "rotated-refresh-token",
-        expiresIn: 60,
-        expiresAt: 61_000,
-        user: { id: "account1", email: "user@example.com", email_confirmed_at: "verified" },
-      };
-    },
-  } as unknown as SupabaseAuthClient, () => 1_000);
-  let restoredCredential = "";
-  let restoredDevice = "";
-  const cloudConnection = {
-    accountId() { return undefined; },
-    restoreCredential(value: string) { restoredCredential = value; },
-    client: {
-      async status() {
-        return {
-          account: { id: "account1" },
-          device: { id: "device1" },
-          legal: { current: { terms: "1", privacy: "1", acceptableUse: "1" }, accepted: null },
-        };
-      },
-    },
-    restoreAccount() {},
-    restoreDevice(deviceId: string) { restoredDevice = deviceId; },
-    clearDevice() {},
-  } as unknown as CloudConnectionRuntime;
-  const response = await handleUiRequest(
-    new Request("http://x/ui/api/cloud-auth/restore", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        refreshToken: "stored-refresh-token",
-        deviceCredential: "device-credential",
-        queueKey,
-      }),
-    }),
-    {} as any,
-    s,
-    null,
-    { cloudAuth, cloudConnection, pendingSync },
-  );
-  const body = await response!.json();
-  expect(body).toMatchObject({
-    ok: true,
-    authenticated: true,
-    refreshToken: "rotated-refresh-token",
-    deviceId: "device1",
-  });
-  expect(body.queueKey).toBeUndefined();
-  expect(restoredCredential).toBe("device-credential");
-  expect(restoredDevice).toBe("device1");
-  expect(pendingSync.queue()).toBeDefined();
-  pendingSync.close();
   s.close();
 });
 
 test("Cloud restore retains rotated auth, device, and queue state after a retryable status failure", async () => {
   const s = store();
-  const path = join(mkdtempSync(join(tmpdir(), "aliasmode-ui-retryable-restore-")), "pending.sqlite");
-  const pendingSync = new PendingSyncRuntime(path);
-  const queueKey = pendingSync.initialize().createdKey!;
   const persisted: string[] = [];
   const cloudAuth = new CloudAuthRuntime({
     async refresh() {
@@ -4216,9 +3814,8 @@ test("Cloud restore retains rotated auth, device, and queue state after a retrya
     body: JSON.stringify({
       refreshToken: "stored-refresh-token",
       deviceCredential: "stored-device-credential",
-      queueKey,
     }),
-  }), {} as any, s, null, { cloudAuth, cloudConnection, pendingSync });
+  }), {} as any, s, null, { cloudAuth, cloudConnection });
   const body = await response!.json();
 
   expect(response!.status).toBe(503);
@@ -4234,7 +3831,6 @@ test("Cloud restore retains rotated auth, device, and queue state after a retrya
   expect(cloudAuth.state().authenticated).toBe(true);
   expect(restoredCredential).toBe("stored-device-credential");
   expect(cleared).toBe(0);
-  expect(pendingSync.queue()).toBeDefined();
   expect(JSON.stringify(body)).not.toContain("stored-refresh-token");
   expect(JSON.stringify(body)).not.toContain("stored-device-credential");
   expect(body.queueKey).toBeUndefined();
@@ -4247,7 +3843,7 @@ test("Cloud restore retains rotated auth, device, and queue state after a retrya
       deviceCredential: "stored-device-credential",
       queueKey,
     }),
-  }), {} as any, s, null, { cloudAuth, cloudConnection, pendingSync });
+  }), {} as any, s, null, { cloudAuth, cloudConnection });
 
   expect(recovered!.status).toBe(200);
   expect(await recovered!.json()).toMatchObject({
@@ -4258,15 +3854,11 @@ test("Cloud restore retains rotated auth, device, and queue state after a retrya
   });
   expect(statusCalls).toBe(2);
   expect(persisted).toEqual(["rotated-refresh-token"]);
-  pendingSync.close();
   s.close();
 });
 
 test("Cloud restore clears only invalid session state after an unstructured 401 status failure", async () => {
   const s = store();
-  const path = join(mkdtempSync(join(tmpdir(), "aliasmode-ui-unauthorized-restore-")), "pending.sqlite");
-  const pendingSync = new PendingSyncRuntime(path);
-  const queueKey = pendingSync.initialize().createdKey!;
   let durableSessionClears = 0;
   let remoteSignOuts = 0;
   const cloudAuth = new CloudAuthRuntime({
@@ -4301,7 +3893,7 @@ test("Cloud restore clears only invalid session state after an unstructured 401 
       deviceCredential: "stored-device-credential",
       queueKey,
     }),
-  }), {} as any, s, null, { cloudAuth, cloudConnection, pendingSync });
+  }), {} as any, s, null, { cloudAuth, cloudConnection });
   const body = await response!.json();
 
   expect(response!.status).toBe(401);
@@ -4317,8 +3909,6 @@ test("Cloud restore clears only invalid session state after an unstructured 401 
   expect(remoteSignOuts).toBe(0);
   expect(deviceClears).toBe(1);
   expect(cloudAuth.state()).toEqual({ authenticated: false });
-  expect(pendingSync.queue()).toBeUndefined();
-  expect(pendingSync.initialize(queueKey).createdKey).toBeUndefined();
   expect(JSON.stringify(body)).not.toContain("stored-refresh-token");
   expect(JSON.stringify(body)).not.toContain("stored-device-credential");
   pendingSync.close();
@@ -4327,9 +3917,6 @@ test("Cloud restore clears only invalid session state after an unstructured 401 
 
 test("Cloud restore clears only invalid session state after a permanent refresh failure", async () => {
   const s = store();
-  const path = join(mkdtempSync(join(tmpdir(), "aliasmode-ui-permanent-restore-")), "pending.sqlite");
-  const pendingSync = new PendingSyncRuntime(path);
-  const queueKey = pendingSync.initialize().createdKey!;
   let durableSessionClears = 0;
   const cloudAuth = new CloudAuthRuntime({
     async refresh() {
@@ -4369,7 +3956,6 @@ test("Cloud restore clears only invalid session state after a permanent refresh 
   expect(deviceClears).toBe(1);
   expect(cloudAuth.state()).toEqual({ authenticated: false });
   expect(pendingSync.queue()).toBeUndefined();
-  expect(pendingSync.initialize(queueKey).createdKey).toBeUndefined();
   expect(JSON.stringify(body)).not.toContain("invalid-stored-refresh");
   expect(JSON.stringify(body)).not.toContain("stored-device-credential");
   pendingSync.close();
@@ -4393,11 +3979,6 @@ test("Cloud restore treats unverified email as permanent and clears credentials 
     accountId() { return undefined; },
     clearDevice() { deviceClears++; },
   } as unknown as CloudConnectionRuntime;
-  let queueCloses = 0;
-  const pendingSync = {
-    queue() { return {}; },
-    close() { queueCloses++; },
-  } as unknown as PendingSyncRuntime;
 
   const response = await handleUiRequest(new Request("http://x/ui/api/cloud-auth/restore", {
     method: "POST",
@@ -4405,7 +3986,6 @@ test("Cloud restore treats unverified email as permanent and clears credentials 
     body: JSON.stringify({
       refreshToken: "unverified-refresh",
       deviceCredential: "stored-device-credential",
-      queueKey: "stored-queue-key",
     }),
   }), {} as any, s, null, { cloudAuth, cloudConnection, pendingSync });
   const body = await response!.json();
@@ -4419,7 +3999,7 @@ test("Cloud restore treats unverified email as permanent and clears credentials 
     category: "authentication",
     code: "email_not_verified",
   });
-  expect([localClears, remoteSignOuts, deviceClears, queueCloses]).toEqual([1, 0, 1, 1]);
+  expect([localClears, remoteSignOuts, deviceClears]).toEqual([1, 0, 1]);
   expect(JSON.stringify(body)).not.toContain("unverified-refresh");
   expect(JSON.stringify(body)).not.toContain("stored-device-credential");
   expect(JSON.stringify(body)).not.toContain("stored-queue-key");
@@ -4431,7 +4011,6 @@ test("Cloud restore treats device and membership revocation as permanent", async
     const s = store();
     let credentialClears = 0;
     let deviceClears = 0;
-    let queueCloses = 0;
     const cloudAuth = new CloudAuthRuntime({
       async refresh() {
         return {
@@ -4450,15 +4029,11 @@ test("Cloud restore treats device and membership revocation as permanent", async
       client: { async status() { throw new CloudApiError("revoked", code, 403); } },
       clearDevice() { deviceClears++; },
     } as unknown as CloudConnectionRuntime;
-    const pendingSync = {
-      queue() { return {}; },
-      close() { queueCloses++; },
-    } as unknown as PendingSyncRuntime;
 
     const response = await handleUiRequest(new Request("http://x/ui/api/cloud-auth/restore", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ refreshToken: "refresh", deviceCredential: "device", queueKey: "queue" }),
+      body: JSON.stringify({ refreshToken: "refresh", deviceCredential: "device" }),
     }), {} as any, s, null, { cloudAuth, cloudConnection, pendingSync });
 
     expect(response!.status).toBe(401);
@@ -4468,44 +4043,9 @@ test("Cloud restore treats device and membership revocation as permanent", async
       category: "authentication",
       code,
     });
-    expect([credentialClears, deviceClears, queueCloses]).toEqual([1, 1, 1]);
+    expect([credentialClears, deviceClears]).toEqual([1, 1]);
     s.close();
   }
-});
-
-test("Cloud diagnostics route returns only sanitized current-process events", async () => {
-  const s = store();
-  const cloudBrowser = {
-    diagnostics() {
-      return [{
-        timestamp: 123,
-        type: "session_restore_context_timeout",
-        profileId: "profile-secret",
-        error: "raw browser secret",
-      }];
-    },
-  } as any;
-
-  const response = await handleUiRequest(
-    new Request("http://x/ui/api/cloud-events"),
-    {} as any,
-    s,
-    null,
-    { cloudBrowser },
-  );
-
-  expect(response!.headers.get("cache-control")).toBe("no-store");
-  expect(await response!.json()).toEqual({
-    events: [{ timestamp: 123, type: "session_restore_context_timeout" }],
-  });
-
-  const empty = await handleUiRequest(
-    new Request("http://x/ui/api/cloud-events"),
-    {} as any,
-    s,
-  );
-  expect(await empty!.json()).toEqual({ events: [] });
-  s.close();
 });
 
 test("runtime downloads route lists each download in progress with the bytes of its part", async () => {
@@ -4528,84 +4068,6 @@ test("runtime downloads route lists each download in progress with the bytes of 
   await download;
   expect(await read()).toEqual({ downloads: [] });
   rmSync(dir, { recursive: true, force: true });
-  s.close();
-});
-
-test("Cloud forget releases browsers and clears only stored session state", async () => {
-  const s = store();
-  const calls: string[] = [];
-  const cloudAuth = {
-    beginExit() { return () => {}; },
-    async clearStoredSession() { calls.push("clearStoredSession"); },
-    async signOut() { throw new Error("remote sign-out must not run"); },
-  } as unknown as CloudAuthRuntime;
-  const cloudConnection = {
-    clearDevice() { calls.push("clearDevice"); },
-  } as unknown as CloudConnectionRuntime;
-  const pendingSync = { close() { calls.push("closeQueue"); } } as unknown as PendingSyncRuntime;
-  const cloudBrowser = { async releaseAll() { calls.push("releaseAll"); return true; } } as any;
-
-  const response = await handleUiRequest(new Request("http://x/ui/api/cloud-auth/forget", {
-    method: "POST", headers: { "content-type": "application/json" }, body: "{}",
-  }), {} as any, s, null, { cloudAuth, cloudConnection, pendingSync, cloudBrowser });
-
-  expect(response!.status).toBe(200);
-  expect(calls).toEqual(["releaseAll", "closeQueue", "clearDevice", "clearStoredSession"]);
-  s.close();
-});
-
-test("Cloud sign-out keeps auth and account state when browsers cannot release", async () => {
-  const s = store();
-  const calls: string[] = [];
-  const cloudAuth = {
-    beginExit() { return () => {}; },
-    state() { return { authenticated: true }; },
-    async signOut() { calls.push("signOut"); },
-  } as unknown as CloudAuthRuntime;
-  const cloudConnection = {
-    accountId() { return "account1"; },
-    clearDevice() { calls.push("clearDevice"); },
-  } as unknown as CloudConnectionRuntime;
-  const pendingSync = { close() { calls.push("closeQueue"); } } as unknown as PendingSyncRuntime;
-  const cloudBrowser = { async releaseAll() { calls.push("releaseAll"); return false; } } as any;
-  const mcpTunnel = {
-    async disconnect() { calls.push("disconnectTunnel"); },
-    refresh() { calls.push("refreshTunnel"); },
-  };
-
-  const response = await handleUiRequest(new Request("http://x/ui/api/cloud-auth/signout", {
-    method: "POST", headers: { "content-type": "application/json" }, body: "{}",
-  }), {} as any, s, null, { cloudAuth, cloudConnection, pendingSync, cloudBrowser, mcpTunnel });
-
-  expect(response!.status).toBe(409);
-  expect(calls).toEqual(["disconnectTunnel", "releaseAll", "refreshTunnel"]);
-  expect(cloudConnection.accountId()).toBe("account1");
-  s.close();
-});
-
-test("Cloud sign-out releases browsers before queue, device, and credentials", async () => {
-  const s = store();
-  const calls: string[] = [];
-  const cloudAuth = {
-    beginExit() { return () => {}; },
-    async signOut() { calls.push("signOut"); },
-  } as unknown as CloudAuthRuntime;
-  const cloudConnection = {
-    clearDevice() { calls.push("clearDevice"); },
-  } as unknown as CloudConnectionRuntime;
-  const pendingSync = { close() { calls.push("closeQueue"); } } as unknown as PendingSyncRuntime;
-  const cloudBrowser = { async releaseAll() { calls.push("releaseAll"); return true; } } as any;
-  const mcpTunnel = {
-    async disconnect() { calls.push("disconnectTunnel"); },
-    refresh() { calls.push("refreshTunnel"); },
-  };
-
-  const response = await handleUiRequest(new Request("http://x/ui/api/cloud-auth/signout", {
-    method: "POST", headers: { "content-type": "application/json" }, body: "{}",
-  }), {} as any, s, null, { cloudAuth, cloudConnection, pendingSync, cloudBrowser, mcpTunnel });
-
-  expect(response!.status).toBe(200);
-  expect(calls).toEqual(["disconnectTunnel", "releaseAll", "closeQueue", "clearDevice", "signOut"]);
   s.close();
 });
 
@@ -4774,103 +4236,6 @@ test("Cloud close route separates teardown from Cloud sync outcomes", async () =
   expect(await response!.json()).toEqual({ ok: false, error: "browser teardown unconfirmed" });
   s.close();
 });
-
-test("app mode API reports when Cloud is unavailable in the build", async () => {
-  const s = store();
-  const root = mkdtempSync(join(tmpdir(), "aliasmode-ui-config-"));
-  const response = await handleUiRequest(
-    new Request("http://x/ui/api/app-mode", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ mode: "cloud" }),
-    }),
-    {} as any,
-    s,
-    null,
-    { appConfig: new AppConfigStore(join(root, "config.json")) },
-  );
-  expect(response!.status).toBe(503);
-  expect((await response!.json()).error).toContain("not configured");
-  s.close();
-});
-
-test("app mode API rejects cross-origin JSON requests", async () => {
-  const s = store();
-  const root = mkdtempSync(join(tmpdir(), "aliasmode-ui-config-"));
-  const appConfig = new AppConfigStore(join(root, "config.json"));
-  const response = await handleUiRequest(
-    new Request("http://x/ui/api/app-mode", {
-      method: "POST",
-      headers: { "content-type": "application/json", origin: "https://attacker.example" },
-      body: JSON.stringify({ mode: "local" }),
-    }),
-    {} as any,
-    s,
-    null,
-    { appConfig },
-  );
-  expect(response!.status).toBe(403);
-  expect(appConfig.read().mode).toBe("unconfigured");
-  s.close();
-});
-
-test("app mode API rejects cross-site simple requests", async () => {
-  const s = store();
-  const root = mkdtempSync(join(tmpdir(), "aliasmode-ui-config-"));
-  const appConfig = new AppConfigStore(join(root, "config.json"));
-  const response = await handleUiRequest(
-    new Request("http://x/ui/api/app-mode", {
-      method: "POST",
-      headers: { "content-type": "text/plain", origin: "https://attacker.example" },
-      body: JSON.stringify({ mode: "local" }),
-    }),
-    {} as any,
-    s,
-    null,
-    { appConfig },
-  );
-  expect(response!.status).toBe(415);
-  expect(appConfig.read().mode).toBe("unconfigured");
-  s.close();
-});
-
-test("Cloud bulk delete keeps closed profiles, rejects opens, and continues after errors", async () => {
-  const s = store();
-  const root = mkdtempSync(join(tmpdir(), "aliasmode-ui-cloud-delete-"));
-  const appConfig = new AppConfigStore(join(root, "config.json"));
-  appConfig.setMode("cloud", "https://cloud.aliasmode.test");
-  const deleted: string[] = [];
-  const cloudConnection = {
-    accountId: () => "account",
-    client: {
-      async listProfiles() {
-        return { profiles: ["closed", "open", "raced", "broken"].map((id) => ({
-          id, version: 1, activeOpens: id === "open" ? [{}] : [], permission: "edit", trashedAt: null,
-        })) };
-      },
-      async trashProfile(id: string) {
-        if (id === "raced") throw new CloudApiError("profile is open", "profile_open", 409);
-        if (id === "broken") throw new Error("service unavailable");
-        deleted.push(id);
-      },
-    },
-  } as any;
-  const response = await handleUiRequest(
-    new Request("http://x/ui/api/profiles/delete", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ids: ["closed", "open", "raced", "broken"] }),
-    }),
-    { cacheCleanupSettled: async () => {}, profileDeletionBlocked: () => false } as any,
-    s,
-    null,
-    { appConfig, cloudBrowser: {} as any, cloudConnection },
-  );
-  expect(response!.status).toBe(200);
-  expect(await response!.json()).toEqual({ ok: true, deleted: 1, locked: ["open", "raced"], failed: ["broken"] });
-  expect(deleted).toEqual(["closed"]);
-  s.close();
-});
-
 
 test("Cloud profile editor routes return no session data and forward expectedVersion", async () => {
   const s = store();

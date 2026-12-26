@@ -89,7 +89,7 @@ test("Windows bundle preparation stages Chromium runtime without Firefox", async
   mkdirSync(staging, { recursive: true });
   writeFileSync(join(staging, "stale"), "remove");
   try {
-    const metadata = await prepareWindowsBundle({
+    await prepareWindowsBundle({
       cwd,
       platform: "win32",
       arch: "x64",

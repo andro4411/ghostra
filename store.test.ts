@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, readdirSync, readlinkSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProfileStore } from "./store.ts";
@@ -79,43 +79,64 @@ test("store persists a Firefox identity and rejects in-place engine conversion",
   store.close();
 });
 
-test("a Firefox 152 profile moves to the current engine when the store opens or the profile closes, never while it runs", () => {
-  const dir = mkdtempSync(join(tmpdir(), "aliasmode-firefox-current-"));
+test("opening the store migrates legacy Firefox profiles to Chromium without dropping local data", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ghostra-chromium-migration-"));
   const path = join(dir, "profiles.sqlite");
-  const ua152 = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:152.0) Gecko/20100101 Firefox/152.0";
-  const uaCurrent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0";
-  const legacy = {
-    version: 1 as const, runtimeVersion: "152.0.4-beta.30",
-    config: { "navigator.userAgent": ua152, "navigator.platform": "Win32", "screen.width": 1920, timezone: "UTC", fonts: ["Arial"] },
-  };
+  const id = "legacy-firefox-profile";
+  const profileDir = join(dir, "profiles", id);
   try {
+    mkdirSync(profileDir, { recursive: true });
+    writeFileSync(join(profileDir, "prefs.js"), "legacy Firefox profile data");
     let store = new ProfileStore(path);
-    for (const id of ["closed152", "running152"]) {
-      store.upsertProfile({ ...parseExport(SAMPLE).profiles[0]!, id, ua: uaCurrent, engine: "firefox", locale: "de-DE",
-        firefox: { ...legacy, runtimeVersion: "159.0-beta.43", config: { ...legacy.config, "navigator.userAgent": uaCurrent } } });
-    }
-    store.recordLaunch({ profileId: "running152", pid: 1, debugPort: 4321, ws: "firefox://x", startedAt: 1, engine: "firefox" } as any);
+    const profile = {
+      ...parseExport(SAMPLE).profiles[0]!,
+      id,
+      name: "legacy profile",
+      password: "account-password",
+      email: "mail@example.com",
+      emailPassword: "mail-password",
+      twofa: "TOTP-SECRET",
+      engine: "firefox" as const,
+      firefox: {
+        version: 1 as const,
+        runtimeVersion: "159.0-beta.43",
+        config: { "navigator.userAgent": "Mozilla/5.0 Firefox/159.0" },
+      },
+    };
+    store.upsertProfile(profile);
+    store.recordLaunch({
+      profileId: id, pid: 123, debugPort: 4321, ws: "firefox://127.0.0.1:4321",
+      startedAt: 1, engine: "firefox",
+      userDataDir: profileDir,
+    } as any);
     store.close();
-    // Saved by the previous app version.
-    const db = new Database(path);
-    db.query("UPDATE profiles SET ua = ?, firefox_config_json = ?").run(ua152, JSON.stringify(legacy));
-    db.close();
+
+    const legacyDb = new Database(path);
+    legacyDb.query("UPDATE profiles SET session_json = ?, pending_cookies_json = ? WHERE id = ?")
+      .run(JSON.stringify({ cookies: profile.cookies, origins: [] }), JSON.stringify(profile.cookies), id);
+    legacyDb.close();
 
     store = new ProfileStore(path);
-    const closed = store.getProfile("closed152")!;
-    expect(closed.ua).toBe(uaCurrent);
-    expect(closed.firefox!.runtimeVersion).toBe("159.0-beta.43");
-    const { "navigator.userAgent": migratedUa, ...rest } = closed.firefox!.config;
-    expect(migratedUa).toBe(uaCurrent);
-    // Everything else of the identity stays, apart from the usual locale completion.
-    expect(rest).toMatchObject({ "navigator.platform": "Win32", "screen.width": 1920, timezone: "UTC", fonts: ["Arial"] });
-    expect(closed.locale).toBe("de-DE");
-    // The open browser keeps the identity it started with until it closes.
-    expect(store.getProfile("running152")!.firefox).toEqual(legacy);
-    expect(store.getProfile("running152")!.ua).toBe(ua152);
-    store.clearLaunch("running152");
-    expect(store.getProfile("running152")!.firefox).toEqual(closed.firefox);
-    expect(store.getProfile("running152")!.ua).toBe(uaCurrent);
+    const migrated = store.getProfile(id)!;
+    expect(migrated.engine).toBe("chromium");
+    expect(migrated).not.toHaveProperty("firefox");
+    expect(migrated.id).toBe(id);
+    expect(migrated.password).toBe("account-password");
+    expect(migrated.email).toBe("mail@example.com");
+    expect(migrated.emailPassword).toBe("mail-password");
+    expect(migrated.twofa).toBe("TOTP-SECRET");
+    expect(migrated.proxy).toEqual(profile.proxy);
+    expect(migrated.cookies).toEqual(profile.cookies);
+    expect(migrated.fingerprintSeed).toBe(profile.fingerprintSeed);
+    expect(store.getLaunch(id)).toBeNull();
+    expect(readFileSync(join(profileDir, "prefs.js"), "utf8")).toBe("legacy Firefox profile data");
+    const db = new Database(path);
+    const row = db.query("SELECT engine, firefox_config_json, session_json, pending_cookies_json FROM profiles WHERE id = ?").get(id) as any;
+    expect(row.engine).toBe("chromium");
+    expect(row.firefox_config_json).toBe("");
+    expect(JSON.parse(row.session_json)).toEqual({ cookies: profile.cookies, origins: [] });
+    expect(JSON.parse(row.pending_cookies_json)).toEqual(profile.cookies);
+    db.close();
     store.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });

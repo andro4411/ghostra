@@ -2,7 +2,6 @@ import {
   cpSync,
   mkdirSync,
   readFileSync,
-  readdirSync,
   rmSync,
   statSync,
   writeFileSync,

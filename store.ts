@@ -316,7 +316,18 @@ export class ProfileStore {
         /* column already exists */
       }
     }
+    this.migrateLegacyFirefoxProfilesToChromium();
     this.completeClosedFingerprints();
+  }
+
+  /** Convert legacy Firefox rows without touching credentials, cookies, sessions, proxies, or profile directories. */
+  private migrateLegacyFirefoxProfilesToChromium(): void {
+    this.transaction(() => {
+      this.db.exec(`UPDATE profiles SET engine = 'chromium', firefox_config_json = '' WHERE engine = 'firefox'`);
+      // A Firefox process cannot be reattached by the Chromium-only launcher after upgrade.
+      // Its user-data directory remains on disk; only the stale process-ownership row is discarded.
+      this.db.exec(`DELETE FROM launches WHERE engine = 'firefox'`);
+    });
   }
 
   private completeClosedFingerprints(profileId?: string): void {
@@ -324,17 +335,15 @@ export class ProfileStore {
       const rows = this.db.query<any, [string | null]>(
         `SELECT * FROM profiles WHERE (?1 IS NULL OR id = ?1)
          AND id NOT IN (SELECT profile_id FROM launches)
-         AND (locale = '' OR engine = 'firefox')`,
+         AND locale = ''`,
       ).all(profileId ?? null);
-      const update = this.db.query("UPDATE profiles SET locale = ?, firefox_config_json = ?, ua = ? WHERE id = ?");
+      const update = this.db.query("UPDATE profiles SET locale = ?, ua = ? WHERE id = ?");
       for (const row of rows) {
         // Corrupt identities must still fail when read, not prevent the whole store from opening.
         let profile: Profile;
         try { profile = completeProfileFingerprint(rowToProfile(row)); } catch { continue; }
-        const firefox = profile.firefox ? JSON.stringify(profile.firefox) : "";
-        // A Firefox engine update also changes the version in the user agent.
-        if (profile.locale !== row.locale || firefox !== row.firefox_config_json || profile.ua !== row.ua) {
-          update.run(profile.locale!, firefox, profile.ua, profile.id);
+        if (profile.locale !== row.locale || profile.ua !== row.ua) {
+          update.run(profile.locale!, profile.ua, profile.id);
         }
       }
     })();

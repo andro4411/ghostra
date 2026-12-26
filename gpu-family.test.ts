@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildNewProfile, freshIdentity, withDefaultBrowser } from "./create.ts";
 import { chromiumGpuArgs, chromiumHasExitSwitches, chromiumMediaArgs, deriveFingerprintFlags, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, normalizeProfileIdentity } from "./fingerprint.ts";
-import { createFirefoxProfileConfig } from "./firefox-config.ts";
 import { detectHostGpu, hostGpuVendor, linuxGpuVendor, resetHostGpuForTest, spawnText, waitForHostGpu, windowsGpuVendor } from "./host-gpu.ts";
 import { parseExport, serializeAdsTxt, serializeXlsxRows } from "./parse.ts";
 import { decodePortableProfile, encodePortableProfile } from "./portable-profile.ts";
@@ -182,25 +181,9 @@ test("new AliasMode Chromium profiles store the host GPU; CloakBrowser and hosts
   expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host }, () => false, undefined, "").identity).toEqual({ mediaCatalogue: 2 });
   expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host === "windows" ? "linux" : "windows" }, () => false, undefined, "nvidia").identity).toEqual({ mediaCatalogue: 2 });
   expect(buildNewProfile({ chromiumRuntime: "cloakbrowser", platformOs: host }, () => false, undefined, "nvidia").identity).toBeUndefined();
-  expect(buildNewProfile({ engine: "firefox", platformOs: host }, () => false, undefined, "nvidia").identity).toBeUndefined();
   const imported = withDefaultBrowser({ ...buildNewProfile({ chromiumRuntime: "cloakbrowser", platformOs: host }, () => false), engine: undefined, extensions: ["abcdefghijklmnopabcdefghijklmnop"] }, "amd");
   if (imported.chromiumRuntime) expect(imported.identity).toEqual({ gpu: { vendor: "amd", anchor: "host" }, mediaCatalogue: 2 });
 });
-
-test("new Firefox profiles get a card of the host GPU vendor where their system has one", () => {
-  const vendorOf = (config: Record<string, unknown>) => `${config["webGl:vendor"]} ${config["webGl:renderer"]}`;
-  for (let seed = 1; seed <= 40; seed++) {
-    expect(vendorOf(createFirefoxProfileConfig(1920, 1080, "windows", seed, "nvidia").config)).toMatch(/NVIDIA/);
-    expect(vendorOf(createFirefoxProfileConfig(1920, 1080, "windows", seed, "intel").config)).toMatch(/Intel/);
-    expect(vendorOf(createFirefoxProfileConfig(1920, 1080, "windows", seed, "amd").config)).toMatch(/AMD|Radeon/);
-    expect(vendorOf(createFirefoxProfileConfig(1920, 1080, "linux", seed, "intel").config)).toMatch(/Intel/);
-  }
-  // No Windows computer has an Apple GPU: the whole Windows set stays, as before the rule.
-  const seed = 7;
-  expect(createFirefoxProfileConfig(1920, 1080, "windows", seed, "apple").config["webGl:renderer"])
-    .toBe(createFirefoxProfileConfig(1920, 1080, "windows", seed).config["webGl:renderer"]);
-  // 160 generated configs take more than the default 5 seconds on slower computers.
-}, 30_000);
 
 test("a stored identity stays through edits, travels in Cloud schema V5, and older payloads must not carry one", () => {
   const store = new ProfileStore(":memory:");

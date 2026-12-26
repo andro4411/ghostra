@@ -17,14 +17,13 @@ function runtime(path: string): SourceRuntime {
     version: 1,
     node: join(path, "node", "bin", "node"),
     chromium: { path: join(path, "chrome"), sha256: "a".repeat(64) },
-    firefox: { path: join(path, "firefox"), sha256: "b".repeat(64) },
   };
 }
 function save(path: string, value: unknown) {
   writeFileSync(join(path, "browser-runtime.json"), JSON.stringify(value));
 }
 
-test("source runtime loading is optional and loads both saved engine pairs without dotenv", () => {
+test("source runtime loading is optional and loads the Chromium runtime without dotenv", () => {
   const path = root();
   const env = { PATH: "/system/bin" } as NodeJS.ProcessEnv;
   applySourceRuntime(path, env);
@@ -34,8 +33,6 @@ test("source runtime loading is optional and loads both saved engine pairs witho
   applySourceRuntime(path, env);
   expect(env.CLOAKBROWSER_BINARY_PATH).toBe(saved.chromium.path);
   expect(env.CLOAKBROWSER_BINARY_SHA256).toBe(saved.chromium.sha256);
-  expect(env.ALIASMODE_FIREFOX_BINARY_PATH).toBe(saved.firefox.path);
-  expect(env.ALIASMODE_FIREFOX_BINARY_SHA256).toBe(saved.firefox.sha256);
   expect(env.PATH).toBe(`${dirname(saved.node)}${delimiter}/system/bin`);
   expect(existsSync(join(path, ".env"))).toBe(false);
 });
@@ -43,7 +40,7 @@ test("source runtime loading is optional and loads both saved engine pairs witho
 test("explicit complete or partial engine overrides never borrow a saved identity", () => {
   const path = root();
   save(path, runtime(path));
-  for (const prefix of ["CLOAKBROWSER", "ALIASMODE_FIREFOX"]) {
+  for (const prefix of ["CLOAKBROWSER"]) {
     for (const override of [
       { [`${prefix}_BINARY_PATH`]: "/explicit/browser" },
       { [`${prefix}_BINARY_SHA256`]: "" },
@@ -53,8 +50,6 @@ test("explicit complete or partial engine overrides never borrow a saved identit
       applySourceRuntime(path, env);
       expect(env[`${prefix}_BINARY_PATH`]).toBe(override[`${prefix}_BINARY_PATH`]);
       expect(env[`${prefix}_BINARY_SHA256`]).toBe(override[`${prefix}_BINARY_SHA256`]);
-      const other = prefix === "CLOAKBROWSER" ? "ALIASMODE_FIREFOX" : "CLOAKBROWSER";
-      expect(env[`${other}_BINARY_SHA256`]).toHaveLength(64);
     }
   }
 });
@@ -62,7 +57,7 @@ test("explicit complete or partial engine overrides never borrow a saved identit
 test("source runtime configuration rejects incomplete pins without changing the environment", () => {
   const path = root();
   const saved = runtime(path);
-  save(path, { ...saved, firefox: { path: saved.firefox.path } });
+  save(path, { ...saved, chromium: { path: saved.chromium.path } });
   const env: NodeJS.ProcessEnv = { PATH: "/unchanged" };
   expect(() => applySourceRuntime(path, env)).toThrow("bun cli.ts setup");
   expect(env).toEqual({ PATH: "/unchanged" });
@@ -104,10 +99,6 @@ function installers(fail = false) {
       return node;
     },
     installChromium: (options: { cwd?: string; writeEnv?: boolean } = {}) => browser(options, "chrome"),
-    installFirefox: async (options: { cwd?: string; writeEnv?: boolean }) => {
-      if (fail) throw new Error("Firefox download failed");
-      return browser(options, "firefox");
-    },
     verify: async () => { expect(process.env.PATH?.split(delimiter)[0]).toBe(dirname(node)); },
   };
 }
@@ -122,9 +113,7 @@ test("setup commits verified runtimes together without changing mode or dotenv",
   expect(saved.version).toBe(1);
   expect(existsSync(saved.node)).toBe(true);
   expect(existsSync(saved.chromium.path)).toBe(true);
-  expect(existsSync(saved.firefox.path)).toBe(true);
   expect(saved.chromium.sha256).toBe("a".repeat(64));
-  expect(saved.firefox.sha256).toBe("b".repeat(64));
   expect(readFileSync(join(path, "config.json"), "utf8")).toBe(mode);
   expect(existsSync(join(path, ".env"))).toBe(false);
   expect(process.env.PATH).toBe(originalPath);
@@ -139,7 +128,6 @@ test("successful setup removes superseded runtime copies", async () => {
   await setupSourceRuntime(path, installers());
   const saved = JSON.parse(readFileSync(join(path, "browser-runtime.json"), "utf8")) as SourceRuntime;
   expect(existsSync(old)).toBe(false);
-  expect(existsSync(saved.firefox.path)).toBe(true);
   expect(readdirSync(join(path, "runtime")).filter((entry) => entry.startsWith("source-"))).toHaveLength(1);
   expect(readFileSync(join(path, "runtime", "unrelated"), "utf8")).toBe("kept");
 });
@@ -150,7 +138,7 @@ test("failed setup keeps prior configuration and runtimes and removes only its s
   writeFileSync(prior.chromium.path, "existing browser");
   save(path, prior);
   const originalPath = process.env.PATH;
-  await expect(setupSourceRuntime(path, installers(true))).rejects.toThrow("Firefox download failed");
+  await expect(setupSourceRuntime(path, { ...installers(), installChromium: async () => { throw new Error("Chromium download failed"); } })).rejects.toThrow("Chromium download failed");
   expect(JSON.parse(readFileSync(join(path, "browser-runtime.json"), "utf8"))).toEqual(prior);
   expect(readFileSync(prior.chromium.path, "utf8")).toBe("existing browser");
   expect(readdirSync(join(path, "runtime"))).toEqual([]);

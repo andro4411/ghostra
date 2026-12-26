@@ -4,7 +4,6 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  chromiumFontconfigFile,
   ensureFirefoxFontPack,
   FIREFOX_FONT_PACKS,
   firefoxFontPackFontsDir,
@@ -16,6 +15,7 @@ import {
   type FirefoxFontPack,
   type FirefoxFontPackDeps,
 } from "./firefox-fonts.ts";
+import { chromiumFontconfigFile } from "./chromium-fonts.ts";
 import { runtimeDownloads } from "./runtime-download.ts";
 
 const cleanup: string[] = [];

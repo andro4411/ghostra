@@ -342,7 +342,7 @@ export class ProfileStore {
       this.db.exec(`UPDATE profiles SET engine = 'chromium', firefox_config_json = '' WHERE engine = 'firefox'`);
       // Keep legacy Firefox launch ownership until the launcher can authenticate and close
       // that exact process. Deleting the row here would orphan a still-running browser.
-    });
+    })();
   }
 
   private completeClosedFingerprints(profileId?: string): void {

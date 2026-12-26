@@ -65,6 +65,10 @@ test("new identity reseeds Chromium while preserving account and session-indepen
     locale: "ja-JP",
     proxy: { type: "http", host: "proxy.example", port: "8080", user: "login", pass: "secret" },
   }, () => false);
+  profile.timezone = "Asia/Tokyo";
+  profile.locale = "ja-JP";
+  profile.timezoneManual = true;
+  profile.localeManual = true;
   profile.cookies = [{ name: "auth", value: "token", domain: ".example.com", path: "/" }];
   profile.extensions = ["wallet"];
   profile.tags = ["priority"];

@@ -276,74 +276,28 @@ test("New and Edit profile dialogs check proxies and show only relevant provider
   expect(styles).toContain(".sidebar.collapsed .navbuy { display: none; }");
 });
 
-test("dashboard selects browser for new profiles", () => {
+test("dashboard fixes Chromium as the only browser for new profiles", () => {
   const createModal = app.slice(app.indexOf("{showCreate && ("), app.indexOf("{editId && ("));
   const editModal = app.slice(app.indexOf("{editId && ("), app.indexOf("{showBulk && ("));
-  expect(createModal).toContain('className="browser-options"');
-  expect(createModal).toContain('engine: "chromium", label: "Chrome"');
-  expect(createModal).toContain('engine: "firefox", label: "Firefox"');
-  // The help text follows the engine that this computer creates, such as Chromium 155 on a Mac.
-  expect(createModal).toContain('const runtime = browserLabel(engine, appMode?.legacyRemote ? "" : appMode?.chromiumRuntime ?? form.chromiumRuntime);');
-  expect(createModal).toContain('type="radio" name="browser-engine"');
-  expect(createModal).toContain('checked={form.engine === engine}');
-  expect(createModal).toContain('setF("engine", engine)');
-  expect(createModal).toContain('aria-label={`${label}: ${runtime}`}');
-  expect(createModal).toContain('data-tip={runtime}');
-  expect(createModal).not.toContain('<select value={form.engine}');
-  // The browser choice comes before the optional Proxy and Fingerprint sections.
-  expect(createModal.indexOf('className="browser-options"')).toBeLessThan(createModal.indexOf('open={createProxyOpen}'));
-  expect(createModal.indexOf('open={createProxyOpen}')).toBeLessThan(createModal.indexOf('<FingerprintSettings'));
-  expect(createModal.indexOf('className="browser-options"')).toBeLessThan(createModal.indexOf('className="modal-foot"'));
-  expect(styles).toContain('.browser-info:focus-visible::after');
-  expect(styles).toContain('.browser-card:has(input:focus-visible)');
-  expect(styles).toContain('.browser-card:has(input:checked) { background: var(--browser-selected);');
-  expect(styles).not.toContain('.browser-option:has(input:checked) { color: var(--browser-surface); }');
-  expect(app).toContain("engine: form.engine,");
+  expect(createModal).toContain('<input value={t("Chromium")} readOnly tabIndex={-1} className="ro" />');
+  expect(createModal).not.toContain("browser-options");
+  expect(createModal).not.toContain('engine: "firefox"');
+  expect(createModal).not.toContain('type="radio" name="browser-engine"');
+  expect(createModal).toContain("engine: form.engine,");
   expect(editModal).toContain('value={editEngine ? browserLabel(editEngine, editChromiumRuntime) : ""} readOnly');
   expect(editModal).not.toContain('setEF("engine"');
-  expect(editModal).not.toContain('setEF("chromiumRuntime"');
-  // New profiles start on this computer's default engine: AliasMode Chromium on Windows, AliasMode
-  // Firefox on macOS and Linux. Chromium 155 is AliasMode Chromium on every computer.
-  expect(app).toContain('return chromiumRuntime ? "AliasMode Chromium" : "CloakBrowser";');
-  expect(app).not.toContain("155 beta");
   expect(app).toContain('setForm({ ...BLANK_FORM, engine: appMode?.defaultEngine ?? "chromium", chromiumRuntime: appMode?.defaultChromiumRuntime ?? "", group:');
-  // Chrome version: 155 is the default where this computer can run it, and 146 stays the default
-  // elsewhere. 155 works in Local and Cloud, not legacy Remote. Choosing 146 asks for CloakBrowser.
   expect(createModal).toContain('{form.engine === "chromium" && !appMode?.legacyRemote && !appMode?.chromiumRuntime && (');
-  // A Mac runs CloakBrowser 145: CloakBrowser publishes no Mac build after it.
-  expect(createModal).toContain('? <><option value="aliasmode">{t("AliasMode Chromium 159 (default)")}</option><option value="">{appMode.hostOs === "macos" ? t("CloakBrowser 145") : t("CloakBrowser 146")}</option></>');
-  expect(createModal).toContain(': <><option value="">{appMode?.hostOs === "macos" ? t("CloakBrowser 145 (default)") : t("CloakBrowser 146 (default)")}</option><option value="aliasmode">{t("AliasMode Chromium 159")}</option></>}');
-  expect(app).toContain('chromiumRuntime: "" as "" | "aliasmode"');
-  expect(app).toContain('...(form.engine === "chromium" && !appMode?.legacyRemote ? { chromiumRuntime: form.chromiumRuntime || "cloakbrowser" } : {}),');
-  // A CloakBrowser choice or profile shows the linkability note, in every bundled language.
-  const note = "CloakBrowser profiles on one computer can be linked to each other. Use AliasMode Chromium or AliasMode Firefox for separate identities.";
+  expect(createModal).toContain('chromiumRuntime: "" as "" | "aliasmode"');
+  expect(createModal).toContain('...(form.engine === "chromium" && !appMode?.legacyRemote ? { chromiumRuntime: form.chromiumRuntime || "cloakbrowser" } : {}),');
+  const note = "Every profile uses Chromium. Profiles keep their own cookies, proxy, session, and fingerprint.";
   expect(app).toContain(`const CLOAKBROWSER_NOTE = "${note}";`);
-  expect(createModal).toMatch(/<small>\{!form\.chromiumRuntime\s+\? t\(CLOAKBROWSER_NOTE\)/);
-  expect(editModal).toContain('{editEngine === "chromium" && !editChromiumRuntime && <small>{t(CLOAKBROWSER_NOTE)}</small>}');
-  // The browser stays unknown until the profile loads, so a failed load never claims CloakBrowser.
-  expect(app).toContain('useState<"chromium" | "firefox" | null>(null)');
-  expect(app).not.toContain('setEditEngine("chromium")');
-  expect(editModal).toContain("{editEngine && <FingerprintSettings");
-  // The fingerprint hints hold for every engine, so they name none.
-  const hints = [
-    "The browser keeps the locked values coordinated. Screen and operating system are the only fingerprint settings you can override.",
-    "Leave a field blank to keep it automatic. A timezone you type stays when the proxy changes.",
-    "We recommend keeping every setting automatic. Custom values can make the browser look inconsistent, easier to detect, and can trigger account checks.",
-  ];
-  for (const hint of hints) expect(app).toContain(`t("${hint}")`);
-  expect(app).not.toContain("CloakBrowser keeps the locked values");
-  expect(app).not.toContain("CloakBrowser controls the other values");
-  for (const locale of ["ru-RU", "zh-CN", "zh-TW"]) {
-    const catalog = JSON.parse(readFileSync(join(import.meta.dir, "web", "locales", `${locale}.json`), "utf8"));
-    expect(catalog[note]).toContain("AliasMode Chromium");
-    for (const hint of hints) expect(catalog[hint]).toBeTruthy();
-  }
-  expect(app).toContain('Native Firefox profile · Playwright, MCP, and Firefox add-ons');
+  expect(createModal).toContain("t(CLOAKBROWSER_NOTE)");
+  expect(editModal).toContain("t(CLOAKBROWSER_NOTE)");
   expect(app).toContain("onClick={() => act(p.id, bringToFront)}");
-  expect(app).toContain('selectedEngines.has(item.engine)');
 });
 
-test("both engines offer OS choices at creation and only Chromium allows later OS edits", () => {
+test("Chromium profiles offer OS choices at creation and allow later OS edits", () => {
   const settings = app.slice(app.indexOf("function FingerprintSettings("), app.indexOf("function FingerprintSettings(") + 3300);
   expect(settings).not.toMatch(/\{engine === "chromium" && \(\s*<label className="fld">\s*<span>Operating system/);
   for (const os of ["windows", "macos", "linux"]) expect(settings).toContain(`<option value="${os}">`);
@@ -1136,7 +1090,7 @@ test("a profile with a session Cloud refused offers restoring it before opening"
   expect(restore).toContain("act(profile.id, restoreParkedSession)");
 });
 
-test("Firefox shows its screen, editable at creation and when editing", () => {
+test("Chromium screen settings are editable at creation and when editing", () => {
   const settings = app.slice(app.indexOf("function FingerprintSettings("), app.indexOf("function FingerprintSettings(") + 3600);
   expect(settings).not.toMatch(/\{engine === "chromium" && \(\s*<label className="fld">\s*<span>Screen/);
   expect(settings).toContain("onChange={(event) => onScreenChange(event.target.value)}");

@@ -70,6 +70,7 @@ test("legacy portable Firefox V2 profiles decode as Chromium and retain session 
     schemaVersion: 2,
     profile: {
       ...source,
+      extensionAssignments: [],
       engine: "firefox",
       firefox: {
         version: 1,

@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProfileStore } from "./store.ts";
@@ -109,6 +109,10 @@ test("opening the store migrates legacy Firefox profiles to Chromium without dro
     legacyDb.close();
 
     store = new ProfileStore(path);
+    expect(existsSync(`${path}.pre-chromium-migration.bak`)).toBe(true);
+    const backup = new Database(`${path}.pre-chromium-migration.bak`);
+    expect((backup.query("SELECT engine FROM profiles WHERE id = ?").get(id) as any).engine).toBe("firefox");
+    backup.close();
     const migrated = store.getProfile(id)!;
     expect(migrated.engine).toBe("chromium");
     expect(migrated).not.toHaveProperty("firefox");

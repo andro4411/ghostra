@@ -10,6 +10,7 @@
  */
 
 import { Database } from "bun:sqlite";
+import { copyFileSync } from "node:fs";
 import { folderTree } from "./folders.ts";
 import type {
   CookieRecord,
@@ -32,10 +33,12 @@ import type { SavedProxyCheck } from "./proxy-tools-types.ts";
 
 export class ProfileStore {
   private db: Database;
+  private databasePath: string;
   /** Called after each profile save, so the app can start the downloads that profile needs. */
   onProfileSaved?: (profile: Profile) => void;
 
   constructor(path = "profiles.sqlite") {
+    this.databasePath = path;
     this.db = new Database(path, { create: true });
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec(`
@@ -322,6 +325,18 @@ export class ProfileStore {
 
   /** Convert legacy Firefox rows without touching credentials, cookies, sessions, proxies, or profile directories. */
   private migrateLegacyFirefoxProfilesToChromium(): void {
+    const legacy = this.db.query<{ count: number }, []>(
+      `SELECT COUNT(*) AS count FROM profiles WHERE engine = 'firefox'`,
+    ).get()!.count;
+    if (!legacy) return;
+
+    // Keep a byte-for-byte SQLite backup before changing legacy identities. Checkpoint WAL first
+    // so the backup contains every committed row, including cookies and pending session data.
+    if (this.databasePath !== ":memory:") {
+      this.db.exec("PRAGMA wal_checkpoint(FULL)");
+      copyFileSync(this.databasePath, `${this.databasePath}.pre-chromium-migration.bak`);
+    }
+
     this.transaction(() => {
       this.db.exec(`UPDATE profiles SET engine = 'chromium', firefox_config_json = '' WHERE engine = 'firefox'`);
       // A Firefox process cannot be reattached by the Chromium-only launcher after upgrade.

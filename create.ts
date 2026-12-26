@@ -6,12 +6,10 @@
  * and CloakBrowser derives a coherent, unique fingerprint + UA from that seed at
  * launch (forcing a separate UA would risk UA/UA-CH desync). The operator only
  * supplies name / folder / proxy / (optional) screen; the initial host timezone
- * is saved without a network lookup. Chromium receives a deterministic launch seed;
- * Firefox receives a complete persisted Camoufox config.
+ * is saved without a network lookup. Chromium receives a deterministic launch seed.
  */
 
 import type { Profile, ProfileEngine, ProxySpec } from "./types.ts";
-import { createFirefoxProfileConfig, firefoxPersonaOs, syncFirefoxTimezone } from "./firefox-config.ts";
 import { completeProfileFingerprint, normalizeChromiumRuntime } from "./profile-engine.ts";
 import { chromiumDeviceScale, defaultChromiumRuntime, hostDisplayScale, hostDisplaySize } from "./aliasmode-chromium.ts";
 import { deterministicSeed, generateProfileHardware, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, platformFromUA, switchOff } from "./fingerprint.ts";
@@ -98,12 +96,9 @@ export function defaultScreen(floor: { width: number; height: number } | null, r
   return { width, height };
 }
 
-/**
- * The engine of a new profile that names none: AliasMode Chromium on Windows and AliasMode
- * Firefox on macOS and Linux. CloakBrowser profiles on one computer can be linked to each other.
- */
-export function defaultProfileEngine(platform: NodeJS.Platform = process.platform): ProfileEngine {
-  return platform === "darwin" || platform === "linux" ? "firefox" : "chromium";
+/** New profiles always use Chromium on every supported host. */
+export function defaultProfileEngine(_platform: NodeJS.Platform = process.platform): ProfileEngine {
+  return "chromium";
 }
 
 /** A unique profile id, collision-checked against `exists`. */
@@ -132,25 +127,16 @@ export function buildNewProfile(
 
   const proxy: ProxySpec | null = normalizeProxySpec(input.proxy);
 
-  // A named Chromium runtime implies Chromium. A CloakBrowser profile stores no runtime.
-  const engine = input.engine ?? (input.chromiumRuntime ? "chromium" : defaultProfileEngine());
-  if (engine !== "chromium" && engine !== "firefox") throw new Error("unsupported profile engine");
+  const engine = input.engine ?? "chromium";
+  if (engine !== "chromium") throw new Error("only Chromium profiles are supported");
   const chromiumRuntime = input.chromiumRuntime
-    ? normalizeChromiumRuntime(input.chromiumRuntime, engine)
-    : engine === "chromium" ? defaultChromiumRuntime() : undefined;
+    ? normalizeChromiumRuntime(input.chromiumRuntime, "chromium")
+    : defaultChromiumRuntime();
   const screen = (input.screen || "").trim();
-  // A real Firefox reports the display it runs on, and its window then fits that display.
-  const display = hostScreenFloor(engine, chromiumRuntime);
-  const selected = screen ? parseStrictResolution(screen) : engine === "firefox" && display ? display : defaultScreen(display);
+  const display = hostScreenFloor("chromium", chromiumRuntime);
+  const selected = screen ? parseStrictResolution(screen) : defaultScreen(display);
   const platformOs = parsePlatformOs(input.platformOs) ?? hostPlatformOs();
-  const firefox = engine === "firefox"
-    ? createFirefoxProfileConfig(selected.width, selected.height, platformOs, seed, gpuVendor)
-    : undefined;
   const identity = chromiumRuntime ? newChromiumIdentity(newProfileGpuIdentity(platformOs, hostPlatformOs(), gpuVendor)) : undefined;
-  const firefoxUa = firefox?.config["navigator.userAgent"];
-  const firefoxScreenWidth = firefox?.config["screen.width"];
-  const firefoxScreenHeight = firefox?.config["screen.height"];
-  const firefoxTimezone = firefox?.config.timezone;
 
   return completeProfileFingerprint({
     id,
@@ -158,7 +144,6 @@ export function buildNewProfile(
     ...(chromiumRuntime ? { chromiumRuntime } : {}),
     ...(identity ? { identity } : {}),
     ...(engine === "chromium" && !chromiumRuntime ? { hardware: generateProfileHardware(seed) } : {}),
-    ...(firefox ? { firefox } : {}),
     accId: "",
     name: (input.name || "").trim() || id, // AdsPower auto-names blank profiles after the id
     group: (input.group || "").trim(),
@@ -171,15 +156,15 @@ export function buildNewProfile(
     ...(input.notes?.trim() ? { notes: input.notes.trim() } : {}),
     proxy,
     customNo: parseStrictCustomNo(input.customNo),
-    ua: typeof firefoxUa === "string" ? firefoxUa : "", // Firefox's UA is generated with its persisted Camoufox config
+    ua: "",
     // ...but the platform must be pinned, or a blank UA means no
     // --fingerprint-platform flag and the browser inherits whatever host it
     // happens to run on — a silent identity change on a move between boxes.
     // An explicit operator choice wins; otherwise fall back to the host OS.
     platformOs,
-    timezone: typeof firefoxTimezone === "string" ? firefoxTimezone : Intl.DateTimeFormat().resolvedOptions().timeZone,
-    screenWidth: typeof firefoxScreenWidth === "number" ? firefoxScreenWidth : selected.width,
-    screenHeight: typeof firefoxScreenHeight === "number" ? firefoxScreenHeight : selected.height,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    screenWidth: selected.width,
+    screenHeight: selected.height,
     fingerprintSeed: seed,
     cookies: [],
     seeded: false,
@@ -201,11 +186,10 @@ export function freshIdentity(
   let seed: number;
   do seed = crypto.getRandomValues(new Uint32Array(1))[0]!;
   while (seed === 0 || seed === profile.fingerprintSeed || taken(seed));
-  const engine = profile.engine ?? "chromium";
   const fresh = buildNewProfile({
-    engine,
-    ...(engine === "chromium" ? { chromiumRuntime: profile.chromiumRuntime ?? "cloakbrowser" } : {}),
-    platformOs: engine === "firefox" ? firefoxPersonaOs(profile) : profile.platformOs,
+    engine: "chromium",
+    chromiumRuntime: profile.chromiumRuntime ?? "cloakbrowser",
+    platformOs: profile.platformOs,
   }, () => false, () => seed, gpuVendor);
   // The stored identity goes too: the new one takes this computer's GPU decision, as a new profile does.
   const {
@@ -217,7 +201,6 @@ export function freshIdentity(
     engine: "chromium",
     // The old identity's language, never this computer's.
     locale: completeProfileFingerprint(profile).locale,
-    ...(fresh.firefox ? { firefox: fresh.firefox, ua: fresh.ua, platformOs: fresh.platformOs } : {}),
     // Without stored hardware, the engine draws it from the seed.
     ...(hardware && fresh.hardware ? { hardware: fresh.hardware } : {}),
     ...(fresh.identity ? { identity: fresh.identity } : {}),
@@ -227,13 +210,6 @@ export function freshIdentity(
     cookies: [],
     seeded: false,
   };
-  if (next.firefox) {
-    // The fresh config carries this computer's timezone; keep the old identity's.
-    const { timezone: _host, ...config } = next.firefox.config;
-    const oldTimezone = profile.firefox?.config.timezone;
-    const timezone = profile.timezone || (typeof oldTimezone === "string" ? oldTimezone : "");
-    next.firefox = { ...next.firefox, config: { ...config, ...(timezone ? { timezone } : {}) } };
-  }
   return completeProfileFingerprint(next);
 }
 
@@ -243,28 +219,16 @@ export function freshIdentity(
  * timezone. Chrome extensions need Chromium.
  */
 export function withDefaultBrowser(profile: Profile, gpuVendor = newProfileGpuVendor()): Profile {
-  const engine = profile.engine ?? (profile.extensions?.length ? "chromium" : defaultProfileEngine());
-  if (engine === "chromium") {
-    const chromiumRuntime = defaultChromiumRuntime();
-    const gpu = chromiumRuntime
-      ? newProfileGpuIdentity(parsePlatformOs(profile.platformOs) ?? platformFromUA(profile.ua) ?? hostPlatformOs(), hostPlatformOs(), gpuVendor)
-      : undefined;
-    const identity = chromiumRuntime ? newChromiumIdentity(gpu) : undefined;
-    return { ...profile, engine, ...(chromiumRuntime ? { chromiumRuntime } : {}), ...(identity ? { identity } : {}) };
-  }
-  const platformOs = parsePlatformOs(profile.platformOs) ?? hostPlatformOs();
-  const firefox = createFirefoxProfileConfig(profile.screenWidth, profile.screenHeight, platformOs, profile.fingerprintSeed, gpuVendor);
-  const { "navigator.userAgent": ua, "screen.width": width, "screen.height": height, timezone } = firefox.config;
-  const imported: Profile = {
-    ...profile,
-    engine,
-    firefox,
-    platformOs,
-    ua: typeof ua === "string" ? ua : "",
-    screenWidth: typeof width === "number" ? width : profile.screenWidth,
-    screenHeight: typeof height === "number" ? height : profile.screenHeight,
-    timezone: profile.timezone || (typeof timezone === "string" ? timezone : Intl.DateTimeFormat().resolvedOptions().timeZone),
-  };
-  syncFirefoxTimezone(imported);
-  return completeProfileFingerprint(imported);
+  const chromiumRuntime = defaultChromiumRuntime();
+  const gpu = chromiumRuntime
+    ? newProfileGpuIdentity(parsePlatformOs(profile.platformOs) ?? platformFromUA(profile.ua) ?? hostPlatformOs(), hostPlatformOs(), gpuVendor)
+    : undefined;
+  const identity = chromiumRuntime ? newChromiumIdentity(gpu) : undefined;
+  const { firefox: _legacyFirefoxConfig, ...localProfile } = profile;
+  return completeProfileFingerprint({
+    ...localProfile,
+    engine: "chromium",
+    ...(chromiumRuntime ? { chromiumRuntime } : {}),
+    ...(identity ? { identity } : {}),
+  });
 }

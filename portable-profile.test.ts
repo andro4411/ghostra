@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { Profile } from "./types.ts";
 import { decodePortableProfile, encodePortableProfile } from "./portable-profile.ts";
 
 function profile(): Profile {

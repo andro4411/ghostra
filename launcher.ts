@@ -54,7 +54,7 @@ import { captureFingerprint, recordCapture } from "./fingerprint-capture.ts";
 import { openChromiumPages } from "./cdp.ts";
 import type { FingerprintSample } from "./diagnose.ts";
 import { claimedScreenArea, watchWindowFit } from "./window-fit.ts";
-import { applySessionToEndpoint, bundleTabUrls, parseCapturedSessionBundle, readSessionInSubprocess, sessionCaptureSeed, SessionRestoreError, telegramHomeClient } from "./session.ts";
+import { applySessionToEndpoint, bundleTabUrls, canonicalUserPageUrl, parseCapturedSessionBundle, readSessionInSubprocess, sessionCaptureSeed, SessionRestoreError, telegramHomeClient } from "./session.ts";
 import { runPlaywrightWorker } from "./playwright-runtime.ts";
 import { callFirefoxOwner, closeFirefoxOwner, firefoxEndpoint, FirefoxOwnerError, forgetFirefoxOwner } from "./firefox-runtime.ts";
 import { matchFirefoxProcesses } from "./firefox-lifecycle.ts";
@@ -1833,7 +1833,7 @@ export class Launcher {
         // The message stays in the log; the user sees which kind of refusal it was.
         const normalized = new BrowserLaunchError("preflight", error instanceof LaunchRefusal
           ? error.reason
-          : error instanceof FirefoxOwnerError ? "firefox_unresponsive" : "unexpected");
+          : error instanceof FirefoxOwnerError ? "browser_unresponsive" : "unexpected");
         const retained = this.failedStartGeneration(error);
         if (retained) this.rememberFailedStartGeneration(normalized, retained);
         throw normalized;

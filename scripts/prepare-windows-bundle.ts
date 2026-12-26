@@ -7,6 +7,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { extractZipTo } from "../unzip.ts";
 import { ALIASMODE_VERSION } from "../version.ts";
 
 export const NODE_WINDOWS_X64_VERSION = "22.23.2";
@@ -18,19 +20,8 @@ export interface PrepareWindowsBundleOptions {
   platform?: NodeJS.Platform;
   arch?: string;
   compileSidecar?: (output: string) => Promise<void>;
-  hashFile?: (path: string) => Promise<string>;
   downloadNode?: () => Promise<Uint8Array>;
   installNode?: (playwrightRoot: string) => Promise<void>;
-}
-
-async function sha256File(path: string): Promise<string> {
-  const bytes = readFileSync(path);
-  return createHash("sha256").update(bytes).digest("hex");
-}
-
-function isWithin(parent: string, child: string): boolean {
-  const rel = relative(parent, child);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
 export const WINDOWS_SIDECAR_TARGET = "bun-windows-x64-baseline";

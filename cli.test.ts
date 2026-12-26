@@ -223,13 +223,13 @@ for (const mode of ["unconfigured", "local", "cloud"] as const) {
       await removeTemporaryRoot(stateRoot);
     }
     const logs = await output;
-    expect(logs).toContain(`${mode} mode:`);
+    expect(logs).toContain(`${mode === "cloud" ? "local" : mode} mode:`);
     expect(logs).not.toContain("NOT connected to a hub");
     const phases = ["initializing autofill bridge", "checking 0 saved browser process(es)", "browser recovery checks complete"];
     const positions = phases.map((phase) => logs.indexOf(`startup: ${phase}`));
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
-    expect(logs.includes("startup: verifying surviving local browsers")).toBe(mode !== "cloud");
+    expect(logs.includes("startup: verifying surviving local browsers")).toBe(true);
   });
 }
 

@@ -428,6 +428,32 @@ function makeLauncher(
   });
 }
 
+/**
+ * Stop browsers left open by the retired Cloud profile cache before switching this
+ * installation to its local database. Keep the Cloud database and profile folders
+ * untouched so no cached profile data is destroyed during the migration.
+ */
+async function closeLegacyCloudBrowsers(paths: StatePaths, args: string[], activeDatabase: string): Promise<void> {
+  const legacy = profileDataPaths(paths, true);
+  if (legacy.database === activeDatabase || !existsSync(legacy.database)) return;
+  const store = new ProfileStore(legacy.database);
+  try {
+    if (!store.listLaunches().length) return;
+    console.log("migration: closing browsers from the retired Cloud profile cache");
+    const launcher = makeLauncher(store, args, false, legacy.profiles, undefined, paths.runtimes);
+    await launcher.reconcileOrphans();
+    for (const launch of store.listLaunches()) {
+      const stopped = await launcher.stop(launch.profileId);
+      if (!stopped) {
+        throw new Error(`legacy Cloud browser ${launch.profileId} could not be closed safely`);
+      }
+    }
+    console.log("migration: legacy Cloud browser processes closed; cached profile data was preserved");
+  } finally {
+    store.close();
+  }
+}
+
 /** Download the browser runtimes that saved and newly saved profiles need, so a first open does not wait. */
 function prefetchBrowserRuntimes(launcher: Launcher, store: ProfileStore): void {
   store.onProfileSaved = (profile) => launcher.prefetchBrowserRuntimes([profile]);
@@ -2696,6 +2722,7 @@ async function main() {
       break;
     }
     case "start": {
+      await closeLegacyCloudBrowsers(paths, rest, dbPath);
       const store = new ProfileStore(dbPath);
       const port = Number(flag(rest, "port") ?? 50400);
 
@@ -2878,6 +2905,7 @@ async function main() {
       break;
     }
     case "serve": {
+      await closeLegacyCloudBrowsers(paths, rest, dbPath);
       const store = new ProfileStore(dbPath);
       const launcher = makeLauncher(store, rest, false, profileDataRoot, undefined, paths.runtimes);
       await launcher.reconcileOrphans();

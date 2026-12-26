@@ -1679,6 +1679,31 @@ export class Launcher {
    * findOwnedBrowserPids cannot catch these: it matches the RECORDED debug port as well as
    * the dir, so a leaked browser from an earlier port never matches it.
    */
+  /**
+   * A legacy Firefox user-data directory is not a Chromium profile. Preserve it intact
+   * beside the new Chromium directory instead of letting Chromium rewrite or corrupt it.
+   * Cookies/session bundles already stored in SQLite remain available to the normal import path.
+   */
+  private quarantineLegacyFirefoxDataDir(profileId: string, userDataDir: string): void {
+    const firefoxState = ["prefs.js", "places.sqlite", "cookies.sqlite"].some((name) => existsSync(join(userDataDir, name)));
+    if (!firefoxState) return;
+    const chromiumState = existsSync(join(userDataDir, "Local State"))
+      || existsSync(join(userDataDir, "Default", "Preferences"))
+      || existsSync(join(userDataDir, "Default", "Network", "Cookies"));
+    if (chromiumState) {
+      this.log(`profile ${profileId}: mixed legacy browser data detected; refusing to modify the directory`);
+      throw new BrowserLaunchError("profile_directory");
+    }
+    const backup = `${userDataDir}.firefox-legacy-backup-${Date.now()}`;
+    try {
+      renameSync(userDataDir, backup);
+    } catch (error) {
+      this.log(`profile ${profileId}: legacy Firefox data could not be preserved: ${error instanceof Error ? error.message : String(error)}`);
+      throw new BrowserLaunchError("profile_directory");
+    }
+    this.log(`profile ${profileId}: legacy Firefox data preserved at ${backup}; Chromium will create a clean profile directory`);
+  }
+
   private async reapForeignProfileDirHolders(profileId: string, userDataDir: string): Promise<void> {
     if (this.skipDefaultProfileDirHolderScan) return;
     const scan = async (): Promise<number[]> => {
@@ -2124,12 +2149,15 @@ export class Launcher {
     const existingUserDataDir = existsSync(userDataDir);
     let personaDigest = this.launchPersonaDigest(profile, verifiedBinary.sha256, headless);
     let persona = launchPersona(profile);
-    mkdirSync(userDataDir, { recursive: true });
 
     // A directory that did not exist before this launch cannot have a foreign
     // process holding it. Existing profile directories still require the exact
     // scan before any repair or cleanup touches their files.
-    if (existingUserDataDir) await this.reapForeignProfileDirHolders(profileId, userDataDir);
+    if (existingUserDataDir) {
+      await this.reapForeignProfileDirHolders(profileId, userDataDir);
+      this.quarantineLegacyFirefoxDataDir(profileId, userDataDir);
+    }
+    mkdirSync(userDataDir, { recursive: true });
 
     // Windows Chromium deletes every cookie it cannot decrypt and writes a new key. A Local
     // profile has no other copy of them, so keep a copy and stop. Cloud opens and a pending session

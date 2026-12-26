@@ -54,9 +54,9 @@ import { captureFingerprint, recordCapture } from "./fingerprint-capture.ts";
 import { openChromiumPages } from "./cdp.ts";
 import type { FingerprintSample } from "./diagnose.ts";
 import { claimedScreenArea, watchWindowFit } from "./window-fit.ts";
-import { applySessionToEndpoint, bundleTabUrls, canonicalUserPageUrl, parseCapturedSessionBundle, readSessionInSubprocess, sessionCaptureSeed, SessionRestoreError, telegramHomeClient } from "./session.ts";
-import { resolvePlaywrightRuntime, runPlaywrightWorker } from "./playwright-runtime.ts";
-import { callFirefoxOwner, closeFirefoxOwner, firefoxEndpoint, forgetFirefoxOwner } from "./firefox-runtime.ts";
+import { applySessionToEndpoint, bundleTabUrls, parseCapturedSessionBundle, readSessionInSubprocess, sessionCaptureSeed, SessionRestoreError, telegramHomeClient } from "./session.ts";
+import { runPlaywrightWorker } from "./playwright-runtime.ts";
+import { callFirefoxOwner, closeFirefoxOwner, firefoxEndpoint, FirefoxOwnerError, forgetFirefoxOwner } from "./firefox-runtime.ts";
 import { matchFirefoxProcesses } from "./firefox-lifecycle.ts";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -64,7 +64,7 @@ import {
 } from "./firefox-config.ts";
 import { chromiumFontconfigFile } from "./chromium-fonts.ts";
 import {
-  ensureFirefoxFontPack, FIREFOX_FONT_PACKS, firefoxFontPackFor, firefoxFontPackPrefs, pruneFirefoxFontPacks,
+  ensureFirefoxFontPack, FIREFOX_FONT_PACKS, pruneFirefoxFontPacks,
   type FirefoxFontPack,
 } from "./firefox-fonts.ts";
 import { renameWhenUnlocked, sha256FileCached, windowsSystemTool } from "./browser-install.ts";
@@ -451,10 +451,8 @@ export interface LauncherOptions {
   softwareRendering?: (kind: EngineKind, executable: string, hostOs: string) => Promise<boolean | undefined>;
   /** Installs a cross-platform font pack under the runtimes root. */
   ensureFirefoxFontPack?: (root: string, pack: FirefoxFontPack) => Promise<string>;
-  /** Injectable owner transport for deterministic Firefox lifecycle tests. */
+  /** Legacy owner transport used only to close a Firefox process left running by an older version. */
   firefoxRuntime?: {
-    reserve: typeof reserveFirefoxOwner;
-    start: typeof startFirefoxOwner;
     call: typeof callFirefoxOwner;
     close: typeof closeFirefoxOwner;
   };
@@ -940,7 +938,7 @@ export class Launcher {
       ?? ""
     ).trim().toLowerCase();
     this.firefoxRuntime = opts.firefoxRuntime ?? {
-      reserve: reserveFirefoxOwner, start: startFirefoxOwner, call: callFirefoxOwner, close: closeFirefoxOwner,
+      call: callFirefoxOwner, close: closeFirefoxOwner,
     };
     for (const launch of this.store.listLaunches()) {
       if (launch.engine === "firefox" && launch.firefoxOwner) firefoxEndpoint(launch.firefoxOwner);

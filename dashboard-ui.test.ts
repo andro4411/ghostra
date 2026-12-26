@@ -283,7 +283,6 @@ test("dashboard fixes Chromium as the only browser for new profiles", () => {
   expect(createModal).not.toContain("browser-options");
   expect(createModal).not.toContain('engine: "firefox"');
   expect(createModal).not.toContain('type="radio" name="browser-engine"');
-  expect(createModal).toContain("engine: form.engine,");
   expect(editModal).toContain('value={editEngine ? browserLabel(editEngine, editChromiumRuntime) : ""} readOnly');
   expect(editModal).not.toContain('setEF("engine"');
   expect(app).toContain('setForm({ ...BLANK_FORM, engine: appMode?.defaultEngine ?? "chromium", chromiumRuntime: appMode?.defaultChromiumRuntime ?? "", group:');

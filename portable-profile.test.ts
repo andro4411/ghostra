@@ -79,7 +79,7 @@ test("legacy portable Firefox V2 profiles decode as Chromium and retain session 
       },
     },
     session: {
-      cookies: [{ name: "auth", value: "session-secret" }],
+      cookies: [{ name: "auth", value: "session-secret", domain: ".example.com", path: "/" }],
       tabs: ["https://example.com"],
     },
   };

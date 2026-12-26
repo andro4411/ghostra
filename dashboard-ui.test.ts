@@ -287,8 +287,8 @@ test("dashboard fixes Chromium as the only browser for new profiles", () => {
   expect(editModal).not.toContain('setEF("engine"');
   expect(app).toContain('setForm({ ...BLANK_FORM, engine: appMode?.defaultEngine ?? "chromium", chromiumRuntime: appMode?.defaultChromiumRuntime ?? "", group:');
   expect(createModal).toContain('{form.engine === "chromium" && !appMode?.legacyRemote && !appMode?.chromiumRuntime && (');
-  expect(createModal).toContain('chromiumRuntime: "" as "" | "aliasmode"');
-  expect(createModal).toContain('...(form.engine === "chromium" && !appMode?.legacyRemote ? { chromiumRuntime: form.chromiumRuntime || "cloakbrowser" } : {}),');
+  expect(app).toContain('chromiumRuntime: "" as "" | "aliasmode"');
+  expect(app).toContain('...(form.engine === "chromium" && !appMode?.legacyRemote ? { chromiumRuntime: form.chromiumRuntime || "cloakbrowser" } : {}),');
   const note = "Every profile uses Chromium. Profiles keep their own cookies, proxy, session, and fingerprint.";
   expect(app).toContain(`const CLOAKBROWSER_NOTE = "${note}";`);
   expect(createModal).toContain("t(CLOAKBROWSER_NOTE)");

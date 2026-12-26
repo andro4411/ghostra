@@ -1153,17 +1153,10 @@ export async function handleUiRequest(
     if (rejected) return rejected;
     try {
       const body = await req.json() as { mode?: unknown };
-      if (body.mode !== "local" && body.mode !== "cloud") {
-        return Response.json({ ok: false, error: "mode must be local or cloud" }, { status: 400 });
+      if (body.mode !== "local") {
+        return Response.json({ ok: false, error: "Browser profiles are stored locally on this installation" }, { status: 400 });
       }
-      const cloudUrl = options.defaultCloudUrl;
-      if (body.mode === "cloud" && !cloudUrl) {
-        return Response.json(
-          { ok: false, error: "AliasMode Cloud is not configured in this build" },
-          { status: 503 },
-        );
-      }
-      const config = options.appConfig.setMode(body.mode, cloudUrl);
+      const config = options.appConfig.setMode("local", options.defaultCloudUrl);
       return Response.json({
         ok: true,
         config,
@@ -1280,12 +1273,6 @@ export async function handleUiRequest(
         if (body.queueKey !== undefined && (typeof body.queueKey !== "string" || !body.queueKey)) {
           return Response.json({ ok: false, error: "stored queue encryption key is invalid" }, { status: 400 });
         }
-        const activeQueue = options.pendingSync.queue();
-        const pending = activeQueue
-          ? { queue: activeQueue, createdKey: undefined }
-          : options.pendingSync.hasStoredState() || body.queueKey
-            ? options.pendingSync.initialize(body.queueKey as string | undefined)
-            : undefined;
         try {
           const result = await options.cloudAuth.signIn(body.email, body.password);
           if (!transitionCurrent()) {
@@ -1294,12 +1281,6 @@ export async function handleUiRequest(
           const bootstrap = await options.cloudConnection.bootstrap(transitionCurrent);
           if (!transitionCurrent()) {
             return Response.json({ ok: false, error: "Cloud authentication was cancelled" }, { status: 409 });
-          }
-          const initialized = pending ?? options.pendingSync.initialize();
-          if (legalAcceptanceIsCurrent(bootstrap.legal)) {
-            await options.cloudBrowser?.resumeAfterAuthentication(transitionCurrent);
-          } else {
-            await options.cloudBrowser?.secureAfterAuthentication(transitionCurrent);
           }
           if (!transitionCurrent()) {
             return Response.json({ ok: false, error: "Cloud authentication was cancelled" }, { status: 409 });
@@ -1311,8 +1292,6 @@ export async function handleUiRequest(
             refreshToken: result.refreshToken,
             deviceId: bootstrap.device.id,
             deviceCredential: bootstrap.deviceCredential,
-            ...(initialized.createdKey ? { queueKey: initialized.createdKey } : {}),
-            ...(options.pendingSync.persistsQueueKey() ? { queueKeyPersisted: true } : {}),
             expiresAt: result.expiresAt,
             legal: bootstrap.legal,
             workspace: bootstrap.workspace,
@@ -1323,7 +1302,6 @@ export async function handleUiRequest(
             return Response.json({ ok: false, error: "Cloud authentication was cancelled" }, { status: 409 });
           }
           await options.mcpTunnel?.disconnect();
-          options.pendingSync.close();
           options.cloudAuth.clear();
           options.cloudConnection.clearDevice();
           throw error;
@@ -1336,9 +1314,6 @@ export async function handleUiRequest(
         if (!options.cloudConnection || typeof body.deviceCredential !== "string" || !body.deviceCredential) {
           return Response.json({ ok: false, error: "stored device credential is required" }, { status: 400 });
         }
-        if (!options.pendingSync || typeof body.queueKey !== "string" || !body.queueKey) {
-          return Response.json({ ok: false, error: "stored queue encryption key is required" }, { status: 400 });
-        }
         if (!options.cloudAuth.canRestore(body.refreshToken)) {
           return Response.json(
             { ok: false, error: "Sign out before restoring another Cloud account" },
@@ -1350,8 +1325,6 @@ export async function handleUiRequest(
         }
         let stage: CloudRestoreStage = "auth_refresh";
         try {
-          const queueWasInitialized = !!options.pendingSync.queue();
-          if (!queueWasInitialized) options.pendingSync.initialize(body.queueKey);
           const priorAccountId = options.cloudConnection.accountId();
           const result = await options.cloudAuth.restore(body.refreshToken);
           if (!transitionCurrent()) {
@@ -1366,14 +1339,6 @@ export async function handleUiRequest(
           options.cloudConnection.restoreAccount(status.account.id);
           options.cloudConnection.restoreDevice(status.device.id, body.deviceCredential);
           stage = "lifecycle_resume";
-          if (
-            legalAcceptanceIsCurrent(status.legal) &&
-            (body.resumeLifecycle === true || !queueWasInitialized || (priorAccountId && priorAccountId !== status.account.id))
-          ) {
-            await options.cloudBrowser?.resumeAfterAuthentication(transitionCurrent);
-          } else {
-            await options.cloudBrowser?.secureAfterAuthentication(transitionCurrent);
-          }
           if (!transitionCurrent()) {
             return Response.json({ ok: false, error: "Cloud authentication was cancelled" }, { status: 409 });
           }
@@ -1420,7 +1385,6 @@ export async function handleUiRequest(
         if (!transitionCurrent()) {
           return Response.json({ ok: false, error: "Cloud authentication was cancelled" }, { status: 409 });
         }
-        await options.cloudBrowser?.resumeAfterAuthentication(transitionCurrent);
         if (!transitionCurrent()) {
           return Response.json({ ok: false, error: "Cloud authentication was cancelled" }, { status: 409 });
         }
@@ -1432,13 +1396,6 @@ export async function handleUiRequest(
       }
       if (pathname === "/ui/api/cloud-auth/forget") {
         await options.mcpTunnel?.disconnect();
-        if (options.cloudBrowser && !await options.cloudBrowser.releaseAll()) {
-          options.mcpTunnel?.refresh();
-          return Response.json(
-            { ok: false, error: "Cloud browsers could not be closed safely" },
-            { status: 409 },
-          );
-        }
         options.pendingSync?.close();
         options.cloudConnection?.clearDevice();
         await options.cloudAuth.clearStoredSession();

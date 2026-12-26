@@ -62,7 +62,7 @@ import {
   type CloudBrowserOptions,
 } from "./cloud-browser.ts";
 import { McpTunnelRuntime } from "./mcp-tunnel.ts";
-import { PendingSyncQueue, PendingSyncRuntime } from "./pending-sync.ts";
+import { PendingSyncQueue } from "./pending-sync.ts";
 import { encodePortableProfile } from "./portable-profile.ts";
 import type { Profile, ProfileEngine } from "./types.ts";
 import { SupabaseAuthClient } from "./supabase-auth.ts";
@@ -151,17 +151,15 @@ export function selectedCloudUrl(
  *  needs no restart. Background (agent) launches stay Local. */
 export function desktopFirstRunMode(
   desktop: boolean,
-  env: Record<string, string | undefined> = process.env,
-): "local" | "cloud" | null {
-  if (!desktop) return null;
-  return env.ALIASMODE_BACKGROUND === "1" ? "local" : "cloud";
+  _env: Record<string, string | undefined> = process.env,
+): "local" | null {
+  return desktop ? "local" : null;
 }
 
 export function cloudRuntimeConfiguration(
   config: AppConfig,
   env: Record<string, string | undefined> = process.env,
 ): CloudRuntimeConfiguration | null {
-  if (config.mode !== "cloud") return null;
   const cloudUrl = normalizeSecureServiceUrl(
     selectedCloudUrl(config, env),
     "AliasMode Cloud",
@@ -434,55 +432,6 @@ function makeLauncher(
 function prefetchBrowserRuntimes(launcher: Launcher, store: ProfileStore): void {
   store.onProfileSaved = (profile) => launcher.prefetchBrowserRuntimes([profile]);
   launcher.prefetchBrowserRuntimes(store.listProfiles());
-}
-
-function makeCloudBrowser(
-  launcher: Launcher,
-  store: ProfileStore,
-  connection: CloudConnectionRuntime | undefined,
-  pendingSync: PendingSyncRuntime | undefined,
-): CloudBrowserCoordinator | undefined {
-  if (!connection || !pendingSync) return undefined;
-  return new CloudBrowserCoordinator({
-    cloud: connection.client,
-    launcher,
-    store,
-    queue: () => pendingSync.queue(),
-    accountId: () => connection.accountId(),
-    deviceId: () => connection.deviceId(),
-    readSession: (endpoint, captureSeed, options) => readSessionInSubprocess(endpoint, { ...options, captureSeed }),
-    applySession: (endpoint, bundle, urls) =>
-      applySessionToEndpoint(endpoint, bundle, urls, { log: (m) => console.log(`[aliasmode] ${m}`) }),
-    log: (m) => console.log(`[aliasmode] ${m}`),
-  });
-}
-
-function installCloudShutdown(
-  cloudBrowser: CloudBrowserCoordinator,
-  mcpTunnel?: McpTunnelRuntime,
-): void {
-  let shutdownInFlight: Promise<void> | null = null;
-  const shutdown = (signal: NodeJS.Signals) => {
-    if (shutdownInFlight) {
-      process.exit(signal === "SIGINT" ? 130 : 143);
-      return;
-    }
-    console.error(`received ${signal}; capturing and closing Cloud browsers`);
-    shutdownInFlight = drainRemoteShutdown(
-      async () => {
-        await mcpTunnel?.stop();
-        return cloudBrowser.releaseAll(true);
-      },
-      { maxDrainMs: DEFAULT_REMOTE_SHUTDOWN_TIMEOUT_MS },
-    )
-      .then(() => process.exit(0))
-      .catch((error) => {
-        console.error(`Cloud shutdown cleanup unconfirmed: ${error instanceof Error ? error.message : String(error)}`);
-        process.exit(1);
-      });
-  };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
 }
 
 async function importPath(store: ProfileStore, target: string | undefined, defaultInbox: string): Promise<void> {
@@ -2660,8 +2609,9 @@ async function main() {
   const appConfig = new AppConfigStore(paths.config);
   let savedMode = appConfig.read();
   const firstRunMode = savedMode.mode === "unconfigured" ? desktopFirstRunMode(desktop) : null;
-  if (firstRunMode) {
-    savedMode = appConfig.setMode(firstRunMode, firstRunMode === "cloud" ? selectedCloudUrl(savedMode) : undefined);
+  if (firstRunMode) savedMode = appConfig.setMode(firstRunMode, selectedCloudUrl(savedMode));
+  if (savedMode.mode === "unconfigured" && (cmd === "start" || cmd === "serve")) {
+    savedMode = appConfig.setMode("local", selectedCloudUrl(savedMode));
   }
   const defaultCloudUrl = selectedCloudUrl(savedMode);
   const cloudConfig = cloudRuntimeConfiguration(savedMode);
@@ -2684,8 +2634,8 @@ async function main() {
   const configuredDbPath = flag(rest, "db");
   const configuredDataRoot = flag(rest, "data-root");
   const identityDbPath = configuredDbPath ?? paths.database;
-  const cloudProfileCache = savedMode.mode === "cloud" && (cmd === "start" || cmd === "serve");
-  const activeProfilePaths = profileDataPaths(paths, cloudProfileCache, configuredDbPath, configuredDataRoot);
+  // Profile metadata and browser data always live in the local profile store.
+  const activeProfilePaths = profileDataPaths(paths, false, configuredDbPath, configuredDataRoot);
   const dbPath = activeProfilePaths.database;
   const profileDataRoot = activeProfilePaths.profiles;
   const cloudConnection = cloudAuth && cloudConfig
@@ -2709,9 +2659,6 @@ async function main() {
         deviceCredential: () => cloudConnection.deviceCredential(),
         log: (message) => console.log(`[aliasmode] ${message}`),
       })
-    : undefined;
-  const pendingSync = cloudAuth
-    ? new PendingSyncRuntime(paths.pendingSync, compiled ? undefined : paths.pendingSyncKey)
     : undefined;
   const lifecycleAdmissionOptions = cmd === "start" || cmd === "serve"
     ? lifecycleAdmissionOptionsFromEnv()
@@ -2810,7 +2757,6 @@ async function main() {
           defaultCloudUrl,
           cloudAuth,
           cloudConnection,
-          pendingSync,
           health: desktopHealth,
           agentNonce: agentNonce ?? undefined,
         });
@@ -2872,77 +2818,17 @@ async function main() {
       // stale crash row rejects startup before it can be proven dead.
       console.log(`${configuredMode.mode} mode: preparing browser recovery`);
       console.log("startup: initializing autofill bridge");
-      const launcher = makeLauncher(store, rest, savedMode.mode === "cloud", profileDataRoot, undefined, paths.runtimes);
+      const launcher = makeLauncher(store, rest, false, profileDataRoot, undefined, paths.runtimes);
       console.log(`startup: checking ${store.listLaunches().length} saved browser process(es)`);
       await launcher.reconcileOrphans();
-      if (savedMode.mode !== "cloud") {
-        console.log("startup: verifying surviving local browsers");
-        await launcher.certifySurvivors();
-      }
+      console.log("startup: verifying surviving local browsers");
+      await launcher.certifySurvivors();
       console.log("startup: browser recovery checks complete");
-      const cloudBrowser = makeCloudBrowser(launcher, store, cloudConnection, pendingSync);
       startMemoryAttributionLog();
       prefetchBrowserRuntimes(launcher, store);
       // New profiles keep to this computer's GPU family: read it now, off the event loop.
       void waitForHostGpu();
-      if (configuredMode.mode === "cloud") {
-        console.log("cloud mode: waiting for verified authentication before loading profiles");
-        if (cloudBrowser && !desktopHealth) installCloudShutdown(cloudBrowser, mcpTunnel);
-        const automationServer = desktopHealth
-          ? serveDesktopAutomationApi({
-              launcher,
-              store,
-              paths,
-              cloudBrowser,
-              cloudConnection,
-              lifecycleAdmission: lifecycleAdmission!,
-              appConfig,
-              scriptBusy: (id) => server.scriptBusy(id),
-            })
-          : undefined;
-        const server = serveDashboard({
-          launcher,
-          store,
-          port,
-          lifecycleAdmission,
-          appConfig,
-          paths,
-          storage: effectiveStorage,
-          defaultCloudUrl,
-          cloudAuth,
-          cloudConnection,
-          pendingSync,
-          cloudBrowser,
-          mcpTunnel,
-          health: desktopHealth,
-          agentNonce: agentNonce ?? undefined,
-        });
-        mcpTunnel?.start();
-        if (desktopHealth) {
-          const assignedPort = server.port;
-          if (!assignedPort) throw new Error("desktop sidecar did not receive a loopback port");
-          attachDesktopControl(new ManagedDesktopRuntime({
-            server,
-            automationServer,
-            admission: lifecycleAdmission!,
-            store,
-            launcher,
-            cancelOpens: () => cloudBrowser ? cloudBrowser.cancelOpens() : launcher.cancelStarts(),
-            ...(cloudBrowser ? {
-              remoteShutdown: (remainingMs: number) => drainRemoteShutdown(
-                async () => {
-                  await mcpTunnel?.stop();
-                  return cloudBrowser.releaseAll(true);
-                },
-                // Cloud closes capture and upload every open browser in turn, so
-                // many open profiles need the whole desktop shutdown budget.
-                { maxDrainMs: remainingMs },
-              ),
-            } : {}),
-          }), desktopHealth, assignedPort, desktopCredentials!);
-        }
-        break;
-      }
+      mcpTunnel?.start();
       const r = await importInbox(store, paths.inbox).catch((error) => {
         // A live certified survivor can legitimately block a queued identity
         // replacement. Keep serving the safe stored profile and let the inbox
@@ -2973,7 +2859,6 @@ async function main() {
         defaultCloudUrl,
         cloudAuth,
         cloudConnection,
-        pendingSync,
         health: desktopHealth,
         agentNonce: agentNonce ?? undefined,
       });
@@ -2997,10 +2882,8 @@ async function main() {
       const launcher = makeLauncher(store, rest, savedMode.mode === "cloud", profileDataRoot, undefined, paths.runtimes);
       await launcher.reconcileOrphans();
       if (savedMode.mode !== "cloud") await launcher.certifySurvivors();
-      const cloudBrowser = makeCloudBrowser(launcher, store, cloudConnection, pendingSync);
       startMemoryAttributionLog();
       prefetchBrowserRuntimes(launcher, store);
-      if (cloudBrowser) installCloudShutdown(cloudBrowser);
       serveDashboard({
         launcher,
         store,
@@ -3012,9 +2895,8 @@ async function main() {
         defaultCloudUrl,
         cloudAuth,
         cloudConnection,
-        pendingSync,
-        cloudBrowser,
       });
+      mcpTunnel?.start();
       break;
     }
     case "diagnose": {

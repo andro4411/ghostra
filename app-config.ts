@@ -41,10 +41,11 @@ export function parseAppConfig(value: unknown): AppConfig {
     throw new Error("invalid AliasMode mode");
   }
   const cloudUrl = normalizeCloudUrl(raw.cloudUrl);
-  if (raw.mode === "cloud" && !cloudUrl) throw new Error("Cloud mode requires a Cloud URL");
+  // Cloud profile storage is retired. Older installations migrate to local mode;
+  // cloudUrl is retained for account-backed services that remain available.
   return {
     version: 1,
-    mode: raw.mode,
+    mode: raw.mode === "cloud" ? "local" : raw.mode,
     ...(cloudUrl ? { cloudUrl } : {}),
     localAnalytics: raw.localAnalytics === true,
     ...(raw.servicesHidden === true ? { servicesHidden: true } : {}),
@@ -80,8 +81,8 @@ export class AppConfigStore {
     return normalized;
   }
 
-  setMode(mode: Exclude<AppMode, "unconfigured">, cloudUrl?: string): AppConfig {
+  setMode(mode: "local", cloudUrl?: string): AppConfig {
     const current = this.read();
-    return this.write({ ...current, mode, ...(mode === "cloud" ? { cloudUrl } : { cloudUrl: undefined }) });
+    return this.write({ ...current, mode, ...(cloudUrl ? { cloudUrl } : {}) });
   }
 }

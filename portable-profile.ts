@@ -170,7 +170,7 @@ export function decodePortableProfile(payload: PortableProfile): {
     extensions: [...portableProfile.extensionAssignments],
     tags: [...portableProfile.tags],
     ...(portableProfile.notes !== undefined ? { notes: portableProfile.notes } : {}),
-    ua: portableProfile.ua,
+    ua: schemaVersion === 2 && portableProfile.ua.includes("Firefox/") ? "" : portableProfile.ua,
     timezone: portableProfile.timezone,
     ...(portableProfile.timezoneManual ? { timezoneManual: true } : {}),
     ...(portableProfile.blockMedia ? { blockMedia: true } : {}),

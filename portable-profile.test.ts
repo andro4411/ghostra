@@ -86,9 +86,11 @@ test("legacy portable Firefox V2 profiles decode as Chromium and retain session 
   const decoded = decodePortableProfile(legacy as any);
   expect(decoded.profile).toMatchObject({
     id: source.id, engine: "chromium", password: source.password, proxy: source.proxy,
-    cookies: source.cookies, tags: source.tags,
+    cookies: [{ name: "auth", value: "session-secret", domain: ".example.com", path: "/" }], tags: source.tags,
   });
   expect(decoded.profile).not.toHaveProperty("firefox");
+  expect(decoded.profile.extensions).toEqual([]);
+  expect(decoded.profile.timezone).toBe(source.timezone);
   expect(decoded.profile.ua).not.toContain("Firefox/");
   expect(JSON.parse(decoded.sessionBundle)).toEqual(legacy.session);
 });

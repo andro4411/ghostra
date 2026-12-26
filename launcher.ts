@@ -56,12 +56,11 @@ import type { FingerprintSample } from "./diagnose.ts";
 import { claimedScreenArea, watchWindowFit } from "./window-fit.ts";
 import { applySessionToEndpoint, bundleTabUrls, canonicalUserPageUrl, parseCapturedSessionBundle, readSessionInSubprocess, sessionCaptureSeed, SessionRestoreError, telegramHomeClient } from "./session.ts";
 import { resolvePlaywrightRuntime, runPlaywrightWorker } from "./playwright-runtime.ts";
-import { callFirefoxOwner, closeFirefoxOwner, firefoxEndpoint, FirefoxOwnerError, forgetFirefoxOwner, reserveFirefoxOwner, startFirefoxOwner, firefoxOwnerExitLine, type FirefoxOwner } from "./firefox-runtime.ts";
+import { callFirefoxOwner, closeFirefoxOwner, firefoxEndpoint, forgetFirefoxOwner } from "./firefox-runtime.ts";
 import { matchFirefoxProcesses } from "./firefox-lifecycle.ts";
 import { isDeepStrictEqual } from "node:util";
 import {
-  FIREFOX_RUNTIME_VERSION, firefoxLaunchConfig, firefoxPersonaOs, hostPersonaOs, firefoxStartupPrefs, intelMacGraphicsVendor,
-  type MacGraphicsVendor,
+  hostPersonaOs,
 } from "./firefox-config.ts";
 import { chromiumFontconfigFile } from "./chromium-fonts.ts";
 import {
@@ -69,7 +68,7 @@ import {
   type FirefoxFontPack,
 } from "./firefox-fonts.ts";
 import { renameWhenUnlocked, sha256FileCached, windowsSystemTool } from "./browser-install.ts";
-import { chromiumTextBucketArgs, chromiumTextCurveArgs, firefoxTextBucketPrefs, textBucket, writeTextBucketFontconfig } from "./real-variation.ts";
+import { chromiumTextBucketArgs, chromiumTextCurveArgs, textBucket, writeTextBucketFontconfig } from "./real-variation.ts";
 import type { EngineKind } from "./software-host.ts";
 import {
   ALIASMODE_CHROMIUM_EXECUTABLE_SHA256,
@@ -121,120 +120,6 @@ const NATIVE_SESSION_ARTIFACTS = [
   "Default/Last Tabs",
 ];
 
-function writeFirefoxStartupPage(userDataDir: string, restoreLastSession: boolean): void {
-  const path = join(userDataDir, "user.js");
-  const existing = existsSync(path) ? readFileSync(path, "utf8") : "";
-  const preserved = existing
-    .replace(/^user_pref\("browser\.(?:startup\.page|sessionstore\.privacy_level)",\s*\d+\);\s*$/gm, "")
-    .trimEnd();
-  // The engine default (2) never saves session cookies, so a restored session came back
-  // without them. Stock Firefox (0) keeps them, as Chromium does with --restore-last-session.
-  writeFileSync(
-    path,
-    `${preserved}${preserved ? "\n" : ""}user_pref("browser.sessionstore.privacy_level", 0);\n` +
-      `user_pref("browser.startup.page", ${restoreLastSession ? 3 : 0});\n`,
-  );
-}
-
-/** Firefox's mozLz4 file: "mozLz40\0", the decoded size, then one LZ4 block. */
-export function decodeMozLz4(file: Buffer): Buffer {
-  if (file.length < 12 || file.toString("latin1", 0, 8) !== "mozLz40\0") throw new Error("not a mozLz4 file");
-  const out = Buffer.alloc(file.readUInt32LE(8));
-  let input = 12;
-  let output = 0;
-  const length = (value: number) => {
-    if (value < 15) return value;
-    let byte: number;
-    do { byte = file[input++]!; value += byte; } while (byte === 255);
-    return value;
-  };
-  while (input < file.length) {
-    const token = file[input++]!;
-    const literals = length(token >> 4);
-    if (input + literals > file.length || output + literals > out.length) throw new Error("corrupt mozLz4 block");
-    file.copy(out, output, input, input + literals);
-    input += literals;
-    output += literals;
-    if (input >= file.length) break;
-    const offset = file.readUInt16LE(input);
-    input += 2;
-    const match = length(token & 15) + 4;
-    if (offset === 0 || offset > output || output + match > out.length) throw new Error("corrupt mozLz4 block");
-    for (const end = output + match; output < end; output++) out[output] = out[output - offset]!;
-  }
-  return out.subarray(0, output);
-}
-
-const FIREFOX_SESSION_FILES = [
-  "sessionstore.jsonlz4",
-  "sessionstore-backups/recovery.jsonlz4",
-  "sessionstore-backups/recovery.baklz4",
-  "sessionstore-backups/previous.jsonlz4",
-];
-
-/**
- * Whether Firefox's native restore would reopen a web page, read from the first session file in
- * Firefox's own order; null when none is readable. A window that ended because its last tab closed
- * (a script closing every page does this) comes back only as an empty new-tab page. The Playwright
- * launch never sees that page, so every later open waited for the owner until it timed out.
- */
-function firefoxSessionRestoresPage(userDataDir: string): boolean | null {
-  for (const file of FIREFOX_SESSION_FILES) {
-    let session: any;
-    try { session = JSON.parse(decodeMozLz4(readFileSync(join(userDataDir, file))).toString("utf8")); } catch { continue; }
-    const windows: any[] = Array.isArray(session?.windows) ? session.windows : [];
-    return windows.some((window) => !window?._maybeDontRestoreTabs && Array.isArray(window.tabs) && window.tabs.some((tab: any) => {
-      const entries: any[] = Array.isArray(tab?.entries) ? tab.entries : [];
-      return !!canonicalUserPageUrl(entries[(Number(tab.index) || entries.length) - 1]?.url);
-    }));
-  }
-  return null;
-}
-
-/**
- * Session cookies (no expiry) from the newest session file. Firefox keeps them only there and
- * restores them only with startup page 3, so a launch with page 0 opened logged out of every
- * site that uses them. Container, private and partitioned cookies are left out.
- */
-function firefoxSessionCookies(userDataDir: string): CookieRecord[] {
-  const files = FIREFOX_SESSION_FILES
-    .flatMap((file) => { try { return [{ path: join(userDataDir, file), mtime: statSync(join(userDataDir, file)).mtimeMs }]; } catch { return []; } })
-    .sort((a, b) => b.mtime - a.mtime);
-  for (const { path } of files) {
-    let session: any;
-    try { session = JSON.parse(decodeMozLz4(readFileSync(path)).toString("utf8")); } catch { continue; }
-    const cookies: any[] = Array.isArray(session?.cookies) ? session.cookies : [];
-    return cookies.flatMap((cookie): CookieRecord[] => {
-      const origin = cookie?.originAttributes ?? {};
-      if (typeof cookie?.name !== "string" || !cookie.name || typeof cookie.value !== "string" || typeof cookie.host !== "string"
-        || origin.userContextId || origin.privateBrowsingId || origin.partitionKey || origin.firstPartyDomain) return [];
-      return [{
-        name: cookie.name, value: cookie.value, domain: cookie.host,
-        path: typeof cookie.path === "string" && cookie.path ? cookie.path : "/",
-        ...(cookie.secure ? { secure: true } : {}),
-        ...(cookie.httponly ? { httpOnly: true } : {}),
-        ...(cookie.sameSite === 1 ? { sameSite: "Lax" as const } : cookie.sameSite === 2 ? { sameSite: "Strict" as const } : {}),
-      }];
-    });
-  }
-  return [];
-}
-
-function supportsFirefoxHost(platform: NodeJS.Platform, arch: string): boolean {
-  return (platform === "darwin" && (arch === "arm64" || arch === "x64"))
-    || (platform === "linux" && arch === "x64")
-    || (platform === "win32" && arch === "x64");
-}
-
-async function readMacGraphicsVendor(): Promise<MacGraphicsVendor | undefined> {
-  try {
-    const child = Bun.spawn(["/usr/sbin/system_profiler", "SPDisplaysDataType", "-json"], { stdout: "pipe", stderr: "ignore", timeout: 15_000 });
-    return intelMacGraphicsVendor(await new Response(child.stdout).text());
-  } catch {
-    return undefined;
-  }
-}
-
 function firefoxHelperBinaryPaths(binaryPath: string): string[] {
   if (process.platform !== "darwin") return [];
   const helper = (app: string, executable: string) => join(dirname(binaryPath), app, "Contents", "MacOS", executable);
@@ -247,10 +132,10 @@ function firefoxHelperBinaryPaths(binaryPath: string): string[] {
 }
 
 /** Which pinned executable a profile launches. */
-type BinaryKind = "chromium" | "firefox" | "aliasmode";
+type BinaryKind = "chromium" | "aliasmode";
 
 function binaryKind(profile: Profile): BinaryKind {
-  return profile.engine === "firefox" ? "firefox" : profile.chromiumRuntime ?? "chromium";
+  return profile.chromiumRuntime ?? "chromium";
 }
 
 export type BrowserLaunchFailure =
@@ -266,14 +151,10 @@ const PROXY_TIMEZONE_WARNING = "This profile shows your computer's timezone beca
 
 const PREFLIGHT_GUIDANCE = {
   chromium_setup: "Chrome runtime approval is missing or invalid. Run bun cli.ts setup, then restart AliasMode.",
-  firefox_setup: "Firefox runtime approval is missing or invalid. Run bun cli.ts setup, then restart AliasMode.",
   proxy_invalid: "Saved proxy settings are invalid. Edit or clear this profile's proxy.",
   proxy_https_auth: "Authenticated HTTPS proxies are unsupported. Use HTTP or SOCKS5.",
   persona_mobile: "This profile has a mobile user agent. Use a desktop browser profile.",
   persona_unsupported: "This profile's user agent has no recognized desktop platform. Check its saved browser identity.",
-  firefox_configuration: "The saved Firefox configuration is missing or incompatible with this runtime. Use a matching AliasMode runtime and profile export.",
-  firefox_host: "Firefox requires macOS, Linux x64, or Windows x64.",
-  firefox_arguments: "Firefox profiles cannot use Chromium launch arguments.",
   chromium_fonts_download: "The fonts for this profile's operating system could not be downloaded. Check your internet connection, then open the profile again.",
   cloakbrowser_download: "CloakBrowser could not be downloaded. Check your internet connection, then open the profile again.",
   chromium155_host: "AliasMode Chromium requires Windows x64, macOS, or Linux x64.",
@@ -283,7 +164,6 @@ const PREFLIGHT_GUIDANCE = {
   profile_missing: "This profile is not on this computer. Refresh the profile list, then open it again.",
   profile_changed: "This profile's settings changed while it was opening. Open it again.",
   browser_unresponsive: "This profile's browser is still running but does not answer. Close the profile in AliasMode, then open it again.",
-  firefox_unresponsive: "The Firefox browser stopped answering while the profile was opening. Open the profile again.",
   unexpected: "AliasMode could not open this profile because of an unexpected error. The app log names it in the line \"rejected before launch\".",
   cookie_key_unreadable: "AliasMode did not open this profile. This Windows account cannot read its saved cookies " +
     "(they were saved on another computer or Windows account, or before a Windows password reset), and opening it would delete them. " +
@@ -559,8 +439,6 @@ export interface LauncherOptions {
    * $CLOAKBROWSER_BINARY_SHA256 and is required before a production spawn.
    */
   expectedBinarySha256?: string;
-  firefoxBinaryPath?: string;
-  expectedFirefoxBinarySha256?: string;
   /** Install root for the downloaded Chromium 155 beta. Defaults beside dataRoot. */
   chromiumRuntimeRoot?: string;
   /** Injectable Chromium 155 installer for tests. Returns chrome.exe. */
@@ -571,9 +449,7 @@ export interface LauncherOptions {
   chromiumSandboxBlocked?: () => boolean;
   /** Whether the engine draws in software on this computer (software-host.ts softwareRendering). Unknown by default. */
   softwareRendering?: (kind: EngineKind, executable: string, hostOs: string) => Promise<boolean | undefined>;
-  /** The GPU vendor of this Intel Mac. Read once from system_profiler by default. */
-  macGraphicsVendor?: () => Promise<MacGraphicsVendor | undefined>;
-  /** Installs a Firefox font pack under the runtimes root. Returns the folder of its fonts. */
+  /** Installs a cross-platform font pack under the runtimes root. */
   ensureFirefoxFontPack?: (root: string, pack: FirefoxFontPack) => Promise<string>;
   /** Injectable owner transport for deterministic Firefox lifecycle tests. */
   firefoxRuntime?: {
@@ -945,8 +821,6 @@ export class Launcher {
   private readonly cookieKeyReadable = new Map<string, boolean>();
   private binaryPath: string;
   private expectedBinarySha256: string;
-  private firefoxBinaryPath: string;
-  private expectedFirefoxBinarySha256: string;
   private chromiumRuntimeRoot: string;
   private ensureAliasmodeChromiumFn: (root: string) => Promise<string>;
   private ensureDownloadedCloakBrowserFn: (root: string) => Promise<string>;
@@ -955,7 +829,6 @@ export class Launcher {
   private runtimesPruned = false;
   private chromiumSandboxBlockedFn: () => boolean;
   private softwareRenderingFn: (kind: EngineKind, executable: string, hostOs: string) => Promise<boolean | undefined>;
-  private macGraphicsVendorFn: () => Promise<MacGraphicsVendor | undefined>;
   private ensureFirefoxFontPackFn: (root: string, pack: FirefoxFontPack) => Promise<string>;
   /** Packs whose background download failed in this run; a launch still retries them. */
   private fontPackPrefetchFailed = new Set<string>();
@@ -1066,8 +939,6 @@ export class Launcher {
       ?? process.env.CLOAKBROWSER_BINARY_SHA256
       ?? ""
     ).trim().toLowerCase();
-    this.firefoxBinaryPath = opts.firefoxBinaryPath ?? process.env.ALIASMODE_FIREFOX_BINARY_PATH ?? "";
-    this.expectedFirefoxBinarySha256 = (opts.expectedFirefoxBinarySha256 ?? process.env.ALIASMODE_FIREFOX_BINARY_SHA256 ?? "").trim().toLowerCase();
     this.firefoxRuntime = opts.firefoxRuntime ?? {
       reserve: reserveFirefoxOwner, start: startFirefoxOwner, call: callFirefoxOwner, close: closeFirefoxOwner,
     };
@@ -1081,8 +952,6 @@ export class Launcher {
       ?? ((root) => ensureCloakBrowser(root, this.hostPlatform, this.hostArch));
     this.chromiumSandboxBlockedFn = opts.chromiumSandboxBlocked ?? (() => false);
     this.softwareRenderingFn = opts.softwareRendering ?? (async () => undefined);
-    let macGraphicsVendor: Promise<MacGraphicsVendor | undefined> | undefined;
-    this.macGraphicsVendorFn = opts.macGraphicsVendor ?? (() => macGraphicsVendor ??= readMacGraphicsVendor());
     this.ensureFirefoxFontPackFn = opts.ensureFirefoxFontPack ?? ((root, pack) => ensureFirefoxFontPack(root, pack));
     this.headless = opts.headless ?? false;
     this.portRange = opts.portRange ?? { start: 9333, end: 9999 };
@@ -1173,9 +1042,6 @@ export class Launcher {
    * fonts through fontconfig, so a Windows profile there gets the Windows pack Firefox uses.
    */
   private fontPack(profile: Profile): FirefoxFontPack | undefined {
-    if (profile.engine === "firefox") {
-      return profile.firefox ? firefoxFontPackFor(firefoxPersonaOs(profile), this.hostPlatform) : undefined;
-    }
     const persona = profile.platformOs || platformFromUA(profile.ua);
     return this.hostPlatform === "linux" && supportsChromium155Host(this.hostPlatform, this.hostArch) && profile.chromiumRuntime
       && persona === "windows" ? FIREFOX_FONT_PACKS.windows : undefined;
@@ -1189,7 +1055,7 @@ export class Launcher {
   private async softwareHost(profile: Profile, kind: EngineKind, executable: string): Promise<boolean> {
     const hostOs = hostPersonaOs(this.hostPlatform);
     if (hostOs === "macos") return false;
-    const persona = kind === "firefox" ? firefoxPersonaOs(profile) : profile.chromiumRuntime && (profile.platformOs || platformFromUA(profile.ua));
+    const persona = profile.chromiumRuntime && (profile.platformOs || platformFromUA(profile.ua));
     if (persona !== hostOs) return false;
     return await this.softwareRenderingFn(kind, executable, hostOs) === true;
   }
@@ -1296,12 +1162,12 @@ export class Launcher {
     if (engine === "chromium" && this.downloadsCloakBrowser()) {
       return cloakBrowserExecutableSha256(this.hostPlatform, this.hostArch)!;
     }
-    const expected = engine === "firefox" ? this.expectedFirefoxBinarySha256 : this.expectedBinarySha256;
+    const expected = this.expectedBinarySha256;
     if (this.unsafeDisableIdentityGates) {
       return /^[a-f0-9]{64}$/.test(expected) ? expected : "0".repeat(64);
     }
     if (!/^[a-f0-9]{64}$/.test(expected)) {
-      throw new BrowserLaunchError("preflight", engine === "firefox" ? "firefox_setup" : "chromium_setup");
+      throw new BrowserLaunchError("preflight", "chromium_setup");
     }
     return expected;
   }
@@ -1313,7 +1179,7 @@ export class Launcher {
     readAgain = true,
   ): Promise<{ path: string; sha256: string }> {
     const expected = this.approvedBinarySha256(engine);
-    let binaryPath = engine === "firefox" ? this.firefoxBinaryPath : this.binaryPath;
+    let binaryPath = this.binaryPath;
     if (engine === "aliasmode") {
       try {
         binaryPath = await this.ensureAliasmodeChromiumFn(this.chromiumRuntimeRoot);
@@ -1397,7 +1263,6 @@ export class Launcher {
     }));
     const serialized = JSON.stringify({
       schema: 2,
-      ...(profile.engine === "firefox" ? { engine: "firefox", firefox: profile.firefox } : {}),
       binarySha256,
       host: [this.hostPlatform, this.hostArch],
       headless,
@@ -1449,15 +1314,6 @@ export class Launcher {
   }
 
   private assertHostCompatibility(profile: Profile): void {
-    if (profile.engine === "firefox") {
-      if (!profile.firefox || profile.firefox.version !== 1 || profile.firefox.runtimeVersion !== FIREFOX_RUNTIME_VERSION) {
-        throw new BrowserLaunchError("preflight", "firefox_configuration");
-      }
-      if (this.enforceHostCompatibility && !supportsFirefoxHost(this.hostPlatform, this.hostArch)) {
-        throw new BrowserLaunchError("preflight", "firefox_host");
-      }
-      return;
-    }
     // Checked before the runtime download: Chrome would stop at once with "No usable sandbox".
     if (this.chromiumSandboxBlockedFn()) throw new BrowserLaunchError("preflight", "chromium_sandbox");
     if (!this.enforceHostCompatibility) return;
@@ -2017,7 +1873,6 @@ export class Launcher {
         throw new BrowserLaunchError("preflight", "proxy_https_auth");
       }
       this.assertHostCompatibility(checked);
-      if (profile.engine === "firefox" && chromeArgs.length) throw new BrowserLaunchError("preflight", "firefox_arguments");
       approvedBinarySha256 = this.approvedBinarySha256(binaryKind(profile));
     } catch (error) {
       return await this.rejectUnsafeExistingLaunch(profileId, "host/persona verification", error);
@@ -2218,13 +2073,13 @@ export class Launcher {
     // timezone stays, and so does one the user typed. The language follows only while it is still the
     // default of the saved timezone. The exit IP is WebRTC's public address below.
     // Chromium's binary check (a download, or a full hash on the first open) runs during the lookup.
-    const earlyBinary = profile.engine === "firefox" ? undefined : this.verifyConfiguredBinary(false, binaryKind(profile));
+    const earlyBinary = this.verifyConfiguredBinary(false, binaryKind(profile));
     earlyBinary?.catch(() => {});
     const proxy = profile.proxy;
     const lookupExit = () => proxy && this.lookupExitLocationFn ? this.lookupExitLocationFn(proxy).catch(() => null) : Promise.resolve(null);
     let exit = await cancel.race(lookupExit());
     const savedTimezone = canonicalTimezone(profile.timezone);
-    const needsExitIp = !!proxy && (profile.engine === "firefox" || this.chromiumWebRtcIp(profile));
+    const needsExitIp = !!proxy && this.chromiumWebRtcIp(profile);
     const needsExitTimezone = !!proxy && !!this.lookupExitLocationFn && !profile.timezoneManual && (!savedTimezone || savedTimezone === canonicalTimezone(this.hostTimezone));
     // Without the exit IP, WebRTC behind the proxy finds no address at all, which a real browser
     // never shows, and a timezone that is still this computer's would show next to the proxy's IP.
@@ -2245,9 +2100,6 @@ export class Launcher {
     }
     // Still no answer: the browser opens, and the user is told.
     if (needsExitTimezone && !exit?.timezone) this.startWarnings.set(profileId, PROXY_TIMEZONE_WARNING);
-    if (profile.engine === "firefox") {
-      return this.startFreshFirefox(profile, startupUrls, opts, pendingSession, exit, cancel);
-    }
     const webRtcIp = this.chromiumWebRtcIp(profile) ? this.webRtcExitIp(profile, exit) : undefined;
     const geolocation = profile.chromiumRuntime && chromiumHasExitSwitches(this.hostPlatform) ? this.exitGeolocation(profile, exit) : undefined;
     // Without the fonts of its OS, the browser shows this computer's fonts in place of them.
@@ -2763,220 +2615,6 @@ export class Launcher {
         }
       }
       throw err;
-    }
-  }
-
-  private async startFreshFirefox(
-    profile: Profile,
-    startupUrls: string[],
-    opts: LaunchStartOptions,
-    pendingSession: string | null,
-    exit: ExitLocation | null,
-    cancel: OpenCancel,
-  ): Promise<LaunchStartResult> {
-    const profileId = profile.id;
-    const headless = opts.headless ?? this.headless;
-    let snapshot = JSON.stringify(profile);
-    const webRtcIp = this.webRtcExitIp(profile, exit);
-    let binary: { path: string; sha256: string };
-    try { binary = await this.verifyConfiguredBinary(true, "firefox"); }
-    catch { throw new BrowserLaunchError("binary_verification"); }
-    cancel.check();
-    const softwareHost = await this.softwareHost(profile, "firefox", binary.path);
-    await this.cacheClears.get(profileId);
-    // A profile of another OS never opens without that OS's fonts: it would show this
-    // computer's font list. The first open waits for the download when no prefetch did it.
-    const fontPack = this.fontPack(profile);
-    const fontsDir = fontPack ? await cancel.race(this.installFontPack(fontPack)) : undefined;
-    const userDataDir = this.userDataDir(profileId);
-    const runtime = resolvePlaywrightRuntime();
-    const ownerBinaryPath = this.unsafeDisableIdentityGates
-      ? runtime.nodeExecutable
-      : realpathSync(Bun.which(runtime.nodeExecutable, { PATH: process.env.PATH }) ?? runtime.nodeExecutable);
-    const reservation = await this.firefoxRuntime.reserve();
-    const owner: FirefoxOwner = { ...reservation, pid: 0, browserPid: 0 };
-    const port = Number(new URL(owner.endpoint).port);
-    const launch: LaunchInfo = {
-      profileId, engine: "firefox", pid: 0, debugPort: port, ws: firefoxEndpoint(owner),
-      startedAt: Date.now(), firefoxOwner: owner, ownerBinaryPath,
-      binaryPath: binary.path, binarySha256: binary.sha256, userDataDir, headless,
-      personaDigest: this.launchPersonaDigest(profile, binary.sha256, headless),
-      persona: launchPersona(profile),
-      sessionBaseVersion: opts.sessionBaseVersion,
-    };
-    if (existsSync(userDataDir)) {
-      const processes = await this.firefoxProcesses(launch);
-      if (!processes || processes.browsers.length || processes.owners.length) {
-        forgetFirefoxOwner(owner);
-        throw new BrowserLaunchError("profile_directory");
-      }
-    }
-    mkdirSync(userDataDir, { recursive: true });
-    const nativeRestoreRequested = !pendingSession && opts.restoreLastSession !== false;
-    const closedTabs = nativeRestoreRequested ? this.closedFirefoxTabs(profileId) : undefined;
-    const sessionFileExists = nativeRestoreRequested && [
-      "sessionstore.jsonlz4", "sessionstore-backups/recovery.jsonlz4", "sessionstore-backups/previous.jsonlz4",
-    ].some((file) => existsSync(join(userDataDir, file)));
-    const sessionRestoresPage = sessionFileExists ? firefoxSessionRestoresPage(userDataDir) : null;
-    const restoreLastSession = sessionFileExists && !(this.hostPlatform === "darwin" && closedTabs !== undefined) &&
-      sessionRestoresPage !== false;
-    // Firefox opens its own readable last session (cookies included) whether or not it reopens its pages.
-    let nativeSessionLoaded = sessionFileExists && sessionRestoresPage !== null;
-    // Read before spawn: Firefox replaces its session files soon after it starts.
-    const sessionCookies = nativeSessionLoaded && !restoreLastSession ? firefoxSessionCookies(userDataDir) : [];
-    writeFirefoxStartupPage(userDataDir, restoreLastSession);
-    // A macOS profile on an Intel Mac shows a card of that Mac's GPU vendor (firefoxLaunchConfig).
-    const intelMac = this.hostPlatform === "darwin" && this.hostArch === "x64" && firefoxPersonaOs(profile) === "macos"
-      ? { vendor: await this.macGraphicsVendorFn() }
-      : undefined;
-    // On a display smaller than the profile's screen the window opens inside the display (firefoxLaunchConfig).
-    const hostAvail = this.hostAvail && (profile.screenWidth > this.hostAvail.width || profile.screenHeight > this.hostAvail.height)
-      ? this.hostAvail
-      : undefined;
-    let reserved = false;
-    try {
-      if (needsProxyRelay(profile)) {
-        const proxy = profile.proxy!;
-        const relay = await startProxyRelay({
-          type: proxy.type === "socks5" ? "socks5" : "http",
-          host: proxy.host, port: Number(proxy.port), user: proxy.user, pass: proxy.pass,
-        }, {});
-        this.closeRelay(profileId);
-        this.relays.set(profileId, relay);
-        launch.relayPort = relay.port;
-      }
-      cancel.check();
-      this.requireUnchangedProfile(profileId, snapshot, "Firefox spawn");
-      this.store.recordLaunch(launch);
-      reserved = true;
-      this.liveReserved.add(port);
-      const proxy = launch.relayPort
-        ? { server: `http://127.0.0.1:${launch.relayPort}` }
-        : profile.proxy ? { server: `${profile.proxy.type}://${profile.proxy.host}:${profile.proxy.port}` } : undefined;
-      // The engine shows the label in the native window title and adds the " — " separator itself,
-      // so no page script edits document.title. It draws the badge on the browser's icon, as
-      // AliasMode Chromium does with --aliasmode-window-badge.
-      const displayNo = profileDisplayNo(profile.customNo, this.store.getSerial(profileId));
-      const windowLabel = { text: buildWindowLabel(profile.name, displayNo).replace(/ \u2014 $/, ""), badge: profileBadge(profile.name, displayNo) };
-      const running = await this.firefoxRuntime.start({
-        profileId, executablePath: binary.path, executableSha256: binary.sha256,
-        userDataDir, proxy, headless,
-        config: firefoxLaunchConfig(profile, windowLabel, fontsDir, webRtcIp, intelMac, hostAvail, undefined, this.exitGeolocation(profile, exit),
-          this.closedLoopbackPorts(launch.relayPort), hostPersonaOs(this.hostPlatform), softwareHost),
-        // On a computer that draws in software, the profile's text bucket (real-variation.ts).
-        ...(softwareHost && this.hostPlatform === "linux" ? { fontconfigFile: this.textBucketFontconfig(profile) } : {}),
-        timezone: browserTimezone(profile.timezone, this.hostPlatform),
-        prefs: {
-          ...firefoxStartupPrefs(profile, this.hostPlatform, this.hostArch),
-          ...(fontsDir ? firefoxFontPackPrefs(fontsDir, this.hostPlatform) : {}),
-          ...(softwareHost && this.hostPlatform === "win32" ? firefoxTextBucketPrefs(textBucket(profile.fingerprintSeed, "windows")) : {}),
-          // Firefox outlives its last window on macOS anyway; elsewhere the engine keeps running for this pref.
-          ...(opts.keepAliveWithoutWindows && this.hostPlatform !== "darwin" ? { "aliasmode.keepAliveWithoutWindows": true } : {}),
-        },
-        sessionGeneration: `${launch.debugPort}:${launch.startedAt}`,
-        timeoutMs: this.cdpReadyTimeoutMs,
-      }, {
-        reservation,
-        signal: cancel.overdue.signal,
-        onSpawn: (spawned) => {
-          launch.firefoxOwner = { ...owner, ...spawned };
-          this.store.recordLaunch(launch);
-        },
-        onExit: (info) => this.log(`${profileId}: ${firefoxOwnerExitLine(info)}`),
-        onReady: (ready) => {
-          launch.firefoxOwner = ready;
-          launch.pid = ready.browserPid;
-          launch.ws = firefoxEndpoint(ready);
-          this.store.recordLaunch(launch);
-        },
-      }).catch((error) => {
-        cancel.check();
-        // Firefox itself did not start or answer: say so, not "preflight".
-        this.log(`start ${profileId}: Firefox did not start (${error instanceof Error ? error.message : error})`);
-        throw new BrowserLaunchError(error instanceof FirefoxOwnerError && error.code === "timeout" ? "cdp_readiness" : "process_spawn");
-      });
-      launch.firefoxOwner = running;
-      launch.pid = running.browserPid;
-      launch.ws = firefoxEndpoint(running);
-      this.store.recordLaunch(launch);
-      cancel.check();
-      profile = this.requireUnchangedProfile(profileId, snapshot, "Firefox startup");
-      let startupStatus = await this.firefoxStatus(launch);
-      const restoreDeadline = Date.now() + 3_000;
-      while (restoreLastSession && !startupStatus.pageTargets.some((target) => canonicalUserPageUrl(target.url))
-        && Date.now() < restoreDeadline) {
-        await sleep(50);
-        startupStatus = await this.firefoxStatus(launch);
-      }
-      let nativeSessionRestored = restoreLastSession && startupStatus.pageTargets.some((target) => canonicalUserPageUrl(target.url));
-      // The capture comes before the tabs: it can then use the empty first window, and no extra
-      // window opens and closes in front of the user.
-      const captured = await recordCapture({
-        profile, capture: () => cancel.race(this.captureFingerprintFn(launch.ws)),
-        save: (id, observed, verdict) => this.store.saveObservedFingerprint(id, observed, verdict),
-        log: (msg) => this.log(msg), webrtc: webRtcPolicy(profile),
-      });
-      if (captured) {
-        profile = this.store.getProfile(profileId)!;
-        snapshot = JSON.stringify(profile);
-      }
-      cancel.check();
-      // Before any saved page loads, so the pages open logged in.
-      if (sessionCookies.length) {
-        await this.addNativeSessionCookiesFn(launch.ws, sessionCookies).catch(() => {
-          // A Cloud open then writes its copy instead of keeping a session without these cookies.
-          nativeSessionLoaded = false;
-          this.log(`${profileId}: session cookies from the last Firefox session could not be restored`);
-        });
-      }
-      if (!pendingSession) await this.applyPendingCookies(profileId, launch.ws);
-      if (!nativeSessionRestored && closedTabs !== undefined) {
-        // A saved tab that loads slowly, fails, or is already in use must not close the browser the user sees.
-        await cancel.race(this.navigate(launch.ws, closedTabs, true)).catch((error) => {
-          this.log(`${profileId}: not every saved tab loaded (continuing): ${error instanceof Error ? error.message : error}`);
-        });
-        nativeSessionRestored = closedTabs.length > 0;
-      }
-      cancel.check();
-      let restoredTabs = !!pendingSession && bundleTabUrls(pendingSession).length > 0;
-      if (pendingSession) {
-        const home = platformHomeUrl(profile.platform, telegramHomeClient(pendingSession));
-        const urls = (opts.autoNavigate ?? true)
-          ? startupUrls.length ? startupUrls : !bundleTabUrls(pendingSession).length && home ? [home] : []
-          : [];
-        try { await cancel.race(this.applySessionFn(launch.ws, pendingSession, urls)); }
-        catch (error) {
-          if (!(error instanceof SessionRestoreError) || error.operation !== "navigation") throw error;
-          this.log(`${profileId}: session restored, but startup navigation failed; open the site manually`);
-        }
-        await this.applyPendingCookies(profileId, launch.ws);
-      } else {
-        const cookies = profile.cookies.filter(cookieIsCurrent);
-        if (cookies.length) await cancel.race(this.ensureCookiesFn(launch.ws, cookies));
-        if (opts.autoNavigate ?? true) {
-          const savedTabs = opts.restoreLastSession === false ? [] : bundleTabUrls(this.store.getSessionBundle(profileId) ?? "");
-          const home = platformHomeUrl(profile.platform);
-          const urls = startupUrls.length ? startupUrls : nativeSessionRestored ? [] : closedTabs ?? (savedTabs.length ? savedTabs : home ? [home] : []);
-          restoredTabs = urls === savedTabs;
-          await cancel.race(this.navigate(launch.ws, urls)).catch(() => {
-            this.log(`${profileId}: startup navigation failed; open the site manually`);
-          });
-        }
-      }
-      cancel.check();
-      this.requireUnchangedProfile(profileId, snapshot, "Firefox launch commit");
-      this.markIdentityCertified(profileId);
-      if (pendingSession) this.store.markSessionRestored(profileId, pendingSession);
-      return { ws: launch.ws, port, nativeSessionRestored, ...(nativeSessionLoaded ? { nativeSessionLoaded: true } : {}), ...(restoredTabs ? { restoredTabs } : {}) };
-    } catch (error) {
-      if (reserved) {
-        const stopped = await this.doStop(profileId, launch).catch(() => false);
-        if (!stopped) this.rememberFailedStartGeneration(error, launch);
-      } else {
-        this.closeRelay(profileId);
-        forgetFirefoxOwner(owner);
-      }
-      throw error;
     }
   }
 

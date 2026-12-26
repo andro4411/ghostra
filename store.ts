@@ -340,9 +340,8 @@ export class ProfileStore {
 
     this.transaction(() => {
       this.db.exec(`UPDATE profiles SET engine = 'chromium', firefox_config_json = '' WHERE engine = 'firefox'`);
-      // A Firefox process cannot be reattached by the Chromium-only launcher after upgrade.
-      // Its user-data directory remains on disk; only the stale process-ownership row is discarded.
-      this.db.exec(`DELETE FROM launches WHERE engine = 'firefox'`);
+      // Keep legacy Firefox launch ownership until the launcher can authenticate and close
+      // that exact process. Deleting the row here would orphan a still-running browser.
     });
   }
 

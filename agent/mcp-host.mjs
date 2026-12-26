@@ -115,7 +115,7 @@ const ALIAS_TOOLS = [
   },
   {
     name: "aliasmode_profile_create",
-    description: "Create a persistent AliasMode profile, or an explicit temporary profile. Without engine, Windows creates an AliasMode Chromium profile, and macOS and Linux create an AliasMode Firefox profile.",
+    description: "Create a persistent Chromium profile, or an explicit temporary Chromium profile. Every profile uses Chromium.",
     annotations: toolAnnotations("Create an AliasMode profile"),
     inputSchema: {
       type: "object",
@@ -123,7 +123,7 @@ const ALIAS_TOOLS = [
         name: { type: "string" },
         group: { type: "string" },
         platform: { type: "string" },
-        engine: { type: "string", enum: ["chromium", "firefox"] },
+        engine: { type: "string", enum: ["chromium"] },
         chromiumRuntime: {
           type: "string",
           enum: ["aliasmode", "cloakbrowser"],
@@ -176,7 +176,7 @@ const ALIAS_TOOLS = [
             proxy: { type: "string", description: "host:port:user:pass, or an empty string to remove the proxy" },
             proxyType: { type: "string" },
             resolution: { type: "string", description: "WIDTH*HEIGHT" },
-            blockMedia: { type: "boolean", description: "Block images to save proxy traffic (Firefox profiles also stop video autoplay). Takes effect at next open." },
+            blockMedia: { type: "boolean", description: "Block images to save proxy traffic. Takes effect at next open." },
             extensions: { type: "array", items: { type: "string" } },
             tags: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
             notes: { type: "string", description: "The user's note on the profile, or an empty string to remove it" },

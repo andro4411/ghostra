@@ -373,10 +373,11 @@ function parseFirefoxExport(
     return { engine: "chromium" };
   }
   if (engine === "firefox" || hasConfig) {
-    validationErrors.push("Firefox exports are no longer supported; legacy local profiles are migrated to Chromium when the database opens");
-  } else {
-    validationErrors.push("unsupported profile engine");
+    // Legacy Firefox exports are migrated before persistence: account and session
+    // data remain portable, while Firefox-specific settings are intentionally dropped.
+    return { engine: "chromium" };
   }
+  validationErrors.push("unsupported profile engine");
   return {};
 }
 
@@ -463,6 +464,7 @@ export function recordToProfile(
   try { locale = normalizeProfileLocale(rec.locale); }
   catch (error) { validationErrors.push(error instanceof Error ? error.message : String(error)); }
   const fpExpected = expectationFromRecord(rec);
+  const legacyFirefoxExport = (rec.engine ?? "").trim().toLowerCase() === "firefox" || !!rec.firefox_config?.trim();
   const browser = parseFirefoxExport(rec, validationErrors);
   let chromiumRuntime: ChromiumRuntime | undefined;
   try { chromiumRuntime = normalizeChromiumRuntime(rec.chromium_runtime?.trim(), browser.engine ?? "chromium"); }
@@ -497,7 +499,8 @@ export function recordToProfile(
     twofa: (rec.fakey ?? "").trim(),
     proxy,
     ...(proxyError ? { proxyError } : {}),
-    ua: (rec.ua ?? "").trim(),
+    // A Firefox UA cannot identify Chromium. A fresh Chromium identity is generated at launch.
+    ua: legacyFirefoxExport ? "" : (rec.ua ?? "").trim(),
     // An explicit platform beats inferring one from the UA, and both beat the
     // old behaviour of emitting no --fingerprint-platform flag at all (which
     // silently inherited the HOST os for any profile with a blank UA).
@@ -520,7 +523,9 @@ export function recordToProfile(
     profile,
     ...(sessionBundle ? { sessionBundle } : {}),
     cookiesStripped: stripped,
-    presentFields: Object.keys(rec),
+    presentFields: Object.keys(rec).filter((field) =>
+      !(legacyFirefoxExport && (field === "ua" || field === "firefox_config")),
+    ),
     sourceFields: { ...rec },
     validationErrors,
   };

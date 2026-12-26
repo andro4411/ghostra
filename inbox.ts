@@ -9,7 +9,6 @@
 
 import { readdirSync, existsSync, mkdirSync, watch, statSync } from "node:fs";
 import { join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import { completeProfileFingerprint } from "./profile-engine.ts";
 import { withDefaultBrowser } from "./create.ts";
 import { waitForHostGpu } from "./host-gpu.ts";
@@ -94,13 +93,6 @@ function unsafeImportError(problems: string[], status = 400): ProfileImportError
   return new ProfileImportError(`unsafe import rejected; no profiles were changed: ${problems.join("; ")}`, status);
 }
 
-function sameFirefoxConfig(existing: Profile, incoming: Profile): boolean {
-  return isDeepStrictEqual(
-    completeProfileFingerprint(existing).firefox,
-    completeProfileFingerprint({ ...existing, firefox: incoming.firefox }).firefox,
-  );
-}
-
 /** Merge only fields actually present in an AdsPower re-export. */
 function mergeExisting(existing: Profile, incoming: SourcedImport): Profile {
   const p = incoming.profile;
@@ -144,7 +136,7 @@ function mergeExisting(existing: Profile, incoming: SourcedImport): Profile {
       : p.proxy;
     delete out.proxyError;
     // A resolved timezone belongs to a new proxy. An unchanged proxy or a failed lookup keeps the saved one.
-    if (p.timezone && existing.engine !== "firefox" && proxyIdentityKey(out.proxy) !== proxyIdentityKey(existing.proxy)) {
+    if (p.timezone && proxyIdentityKey(out.proxy) !== proxyIdentityKey(existing.proxy)) {
       out.timezone = p.timezone;
     }
   }
@@ -193,12 +185,11 @@ export async function prepareImportBuffers(
   }
   if (problems.length) throw unsafeImportError(problems);
 
-  // Look up the proxy the merge will save, and only when it differs from the saved one.
-  // Firefox keeps its saved configuration, which an import cannot change.
+  // Resolve only newly supplied proxies. All imported profiles are normalized to Chromium.
   const toResolve = collected.flatMap((entry) => {
     const current = saved(entry.profile.id);
     const proxy = current ? mergeExisting(current, entry).proxy : entry.profile.proxy;
-    if (!entry.presentFields.includes("proxy") || !proxy || entry.profile.timezone || (current ?? entry.profile).engine === "firefox") return [];
+    if (!entry.presentFields.includes("proxy") || !proxy || entry.profile.timezone) return [];
     if (current && proxyIdentityKey(proxy) === proxyIdentityKey(current.proxy)) return [];
     return [{ entry, profile: { ...entry.profile, proxy } }];
   });
@@ -210,7 +201,7 @@ export async function prepareImportBuffers(
   // hardware belongs to CloakBrowser. A saved profile never changes its browser.
   await waitForHostGpu();
   for (const entry of collected) {
-    if (saved(entry.profile.id) || entry.profile.engine === "firefox" || entry.profile.hardware) continue;
+    if (saved(entry.profile.id) || entry.profile.hardware) continue;
     if (entry.sourceFields.chromium_runtime?.trim()) continue;
     entry.profile = withDefaultBrowser(entry.profile);
   }
@@ -254,12 +245,8 @@ export async function importBuffers(
       continue;
     }
     const present = new Set(entry.presentFields);
-    if (present.has("engine") || present.has("firefox_config")) {
-      if ((entry.profile.engine ?? "chromium") !== (existing.engine ?? "chromium")) {
-        problems.push(`${entry.source}: profile ${entry.profile.id}: profile engine cannot change in place`);
-      } else if (existing.engine === "firefox" && !sameFirefoxConfig(existing, entry.profile)) {
-        problems.push(`${entry.source}: profile ${entry.profile.id}: Firefox config cannot change through import`);
-      }
+    if (present.has("engine") && (entry.profile.engine ?? "chromium") !== "chromium") {
+      problems.push(`${entry.source}: profile ${entry.profile.id}: only Chromium profiles are supported`);
     }
     if (present.has("chromium_runtime") && (entry.profile.chromiumRuntime ?? "") !== (existing.chromiumRuntime ?? "")) {
       problems.push(`${entry.source}: profile ${entry.profile.id}: Chrome version cannot change through import`);

@@ -208,9 +208,13 @@ export function freshIdentity(
     platformOs: engine === "firefox" ? firefoxPersonaOs(profile) : profile.platformOs,
   }, () => false, () => seed, gpuVendor);
   // The stored identity goes too: the new one takes this computer's GPU decision, as a new profile does.
-  const { displayScale: _scale, fpObserved: _observed, fpExpected: _expected, fpVerdict: _verdict, hardware, identity: _identity, ...kept } = profile;
+  const {
+    displayScale: _scale, fpObserved: _observed, fpExpected: _expected, fpVerdict: _verdict,
+    hardware, identity: _identity, firefox: _legacyFirefoxConfig, engine: _legacyEngine, ...kept
+  } = profile;
   const next: Profile = {
     ...kept,
+    engine: "chromium",
     // The old identity's language, never this computer's.
     locale: completeProfileFingerprint(profile).locale,
     ...(fresh.firefox ? { firefox: fresh.firefox, ua: fresh.ua, platformOs: fresh.platformOs } : {}),

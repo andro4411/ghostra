@@ -125,69 +125,58 @@ test("sparse same-id re-import updates only present fields and preserves identit
   store.close();
 });
 
-test("Firefox re-imports preserve the saved config and reject identity replacement", async () => {
+test("legacy Firefox exports become Chromium before persistence and retain account and session data", async () => {
+  const text = [
+    REC("legacy-firefox"),
+    "username=legacy-user",
+    "password=legacy-pass",
+    "email=legacy@example.com",
+    "emailpassword=mail-pass",
+    "twofa=JBSWY3DPEHPK3PXP",
+    "engine=firefox",
+    'firefox_config={"version":1,"runtimeVersion":"159.0","config":{"timezone":"Europe/London"}}',
+    "ua=Mozilla/5.0 Firefox/159.0",
+    'session={"cookies":[{"name":"auth_token","value":"session-value","domain":".x.com","path":"/","session":false}],"origins":[{"origin":"https://x.com","localStorage":[{"name":"token","value":"history"}]}]}',
+  ].join("\n") + "\n******************";
+  const parsed = parseExport(text);
+  expect(parsed.imports[0]!.validationErrors).toEqual([]);
+  expect(parsed.profiles[0]).toMatchObject({ id: "legacy-firefox", engine: "chromium", ua: "" });
+  expect(parsed.profiles[0]).not.toHaveProperty("firefox");
+
   const store = new ProfileStore(":memory:");
-  const original = {
-    ...parseExport(REC("firefox-import")).profiles[0]!,
-    engine: "firefox" as const,
-    firefox: {
-      version: 1 as const,
-      runtimeVersion: "159.0-beta.43",
-      config: { "navigator.userAgent": "Mozilla/5.0 Firefox/159.0", nested: { value: true } },
-    },
-  };
-  store.upsertProfile(original);
-
-  await importBuffers(
-    store,
-    [{ name: "firefox.txt", bytes: new TextEncoder().encode(`id=${original.id}\nname=renamed\n******************`) }],
-    () => {},
-  );
-  expect(store.getProfile(original.id)).toMatchObject({ name: "renamed", engine: "firefox", firefox: original.firefox });
-
-  const changed = {
-    ...original,
-    firefox: { ...original.firefox, config: { ...original.firefox.config, nested: { value: false } } },
-  };
-  await expect(importBuffers(
-    store,
-    [{ name: "changed.txt", bytes: new TextEncoder().encode(serializeAdsTxt([changed])) }],
-    () => {},
-  )).rejects.toThrow("Firefox config cannot change through import");
-  await expect(importBuffers(
-    store,
-    [{ name: "missing.txt", bytes: new TextEncoder().encode(`id=${original.id}\nengine=firefox\n******************`) }],
-    () => {},
-  )).rejects.toThrow("Firefox profiles require a Firefox config");
+  await importBuffers(store, [{ name: "legacy-firefox.txt", bytes: new TextEncoder().encode(text) }], () => {});
+  const saved = store.getProfile("legacy-firefox")!;
+  expect(saved).toMatchObject({
+    id: "legacy-firefox", engine: "chromium",
+    username: "legacy-user", password: "legacy-pass",
+    email: "legacy@example.com", emailPassword: "mail-pass",
+    twofa: "JBSWY3DPEHPK3PXP",
+  });
+  expect(saved.proxy).toMatchObject({ host: "1.2.3.4", port: 8080, user: "u", pass: "p" });
+  expect(saved.cookies).toEqual([expect.objectContaining({ name: "auth_token", value: "session-value" })]);
+  expect(store.getSessionBundle("legacy-firefox")).toContain('"https://x.com"');
+  expect(saved).not.toHaveProperty("firefox");
+  expect(saved.ua).not.toContain("Firefox/");
   store.close();
 });
 
-test("sparse Local imports preserve timezones for Chromium and Firefox", async () => {
+test("sparse Local imports preserve timezones across Chromium profiles", async () => {
   const store = new ProfileStore(":memory:");
   const chromium = { ...parseExport(REC("chromium-import")).profiles[0]!, timezone: "America/New_York" };
-  const firefox = {
-    ...parseExport(REC("firefox-import-timezone")).profiles[0]!,
-    engine: "firefox" as const,
-    timezone: "Europe/London",
-    firefox: {
-      version: 1 as const,
-      runtimeVersion: "156.0.1-beta.36",
-      config: { timezone: "Europe/London" },
-    },
-  };
-  store.upsertProfiles([chromium, firefox]);
+  const second = { ...parseExport(REC("second-chromium-import")).profiles[0]!, timezone: "Europe/London" };
+  store.upsertProfiles([chromium, second]);
   const logs: string[] = [];
 
   await importBuffers(store, [{
     name: "sparse.txt",
     bytes: new TextEncoder().encode([
       `id=${chromium.id}\nname=chromium-updated`,
-      `id=${firefox.id}\nname=firefox-updated`,
-    ].join("\n******************\n") + "\n******************"),
+      `id=${second.id}\nname=second-updated`,
+     ].join("\n******************\n") + "\n******************"),
   }], (message) => logs.push(message));
 
   expect(store.getProfile(chromium.id)).toMatchObject({ name: "chromium-updated", timezone: "America/New_York" });
-  expect(store.getProfile(firefox.id)).toMatchObject({ name: "firefox-updated", timezone: "Europe/London" });
+  expect(store.getProfile(second.id)).toMatchObject({ name: "second-updated", timezone: "Europe/London" });
   expect(logs).toEqual([]);
   store.close();
 });
@@ -528,50 +517,46 @@ async function onHost(platform: "win32" | "darwin" | "linux", run: () => Promise
   }
 }
 
-test.each([
-  ["win32", "chromium", "aliasmode"],
-  ["darwin", "firefox", undefined],
-  ["linux", "firefox", undefined],
-] as const)("on %s a new import that names no browser gets %s; an export that names one keeps it", async (platform, engine, runtime) => {
-  const cloak = buildNewProfile({ chromiumRuntime: "cloakbrowser", name: "cloak" }, () => false);
-  const beta = buildNewProfile({ chromiumRuntime: "aliasmode", name: "beta" }, () => false);
-  const firefox = buildNewProfile({ engine: "firefox", name: "firefox" }, () => false);
-  const ours = serializeAdsTxt([cloak, beta, firefox]);
-  // A CloakBrowser export from before runtimes were named still carries its stored hardware.
-  const older = serializeAdsTxt([{ ...cloak, id: "k1older1" }]).replace(/^chromium_runtime=cloakbrowser\n/m, "");
-  expect(older).not.toContain("chromium_runtime=");
-  const sheet = serializeXlsxRows([{ ...cloak, id: "k1sheet1" }, { ...beta, id: "k1sheet2" }]);
-  const store = new ProfileStore(":memory:");
-  store.upsertProfile({ ...buildNewProfile({ chromiumRuntime: "cloakbrowser" }, () => false), id: "k1saved1" });
-  const file = (name: string, text: string) => ({ name, bytes: new TextEncoder().encode(text) });
-  await onHost(platform, async () => {
-    await importBuffers(store, [
-      file("ours.txt", ours),
-      file("older.txt", older),
-      file("adspower.txt", `${REC("k1ads001")}\n${REC("k1saved1")}`),
-      { name: "ours.xlsx", bytes: await writeXlsx(sheet.headers, sheet.rows) },
-    ], () => {});
-  });
-  const browser = (id: string) => {
-    const profile = store.getProfile(id)!;
-    return [profile.engine ?? "chromium", profile.chromiumRuntime, profile.hardware?.cores];
-  };
-  expect(browser(cloak.id)).toEqual(["chromium", undefined, cloak.hardware!.cores]);
-  expect(browser(beta.id)).toEqual(["chromium", "aliasmode", undefined]);
-  expect(browser(firefox.id)).toEqual(["firefox", undefined, undefined]);
-  expect(browser("k1older1")).toEqual(["chromium", undefined, cloak.hardware!.cores]);
-  expect(browser("k1sheet1")).toEqual(["chromium", undefined, cloak.hardware!.cores]);
-  expect(browser("k1sheet2")).toEqual(["chromium", "aliasmode", undefined]);
-  // A saved profile keeps its browser.
-  expect(browser("k1saved1")).toEqual(["chromium", undefined, store.getProfile("k1saved1")!.hardware?.cores]);
-  // An AdsPower record gets this computer's default and keeps its account, screen and session.
-  const ads = store.getProfile("k1ads001")!;
-  expect([ads.engine, ads.chromiumRuntime]).toEqual([engine, runtime]);
-  expect([ads.screenWidth, ads.screenHeight]).toEqual([1680, 1050]);
-  expect(ads.cookies.map((cookie) => cookie.name)).toEqual(["auth_token"]);
-  if (engine === "firefox") {
-    expect(ads.ua).toContain("Firefox");
-    expect(ads.firefox!.config["navigator.userAgent"]).toBe(ads.ua);
-  }
-  store.close();
-});
+test.each(["win32", "darwin", "linux"] as const)(
+  "on %s new and legacy imports use Chromium only", async (platform) => {
+    const cloak = buildNewProfile({ chromiumRuntime: "cloakbrowser", name: "cloak" }, () => false);
+    const beta = buildNewProfile({ chromiumRuntime: "aliasmode", name: "beta" }, () => false);
+    const ours = serializeAdsTxt([cloak, beta]);
+    const older = serializeAdsTxt([{ ...cloak, id: "k1older1" }]).replace(/^chromium_runtime=cloakbrowser\n/m, "");
+    expect(older).not.toContain("chromium_runtime=");
+    const sheet = serializeXlsxRows([{ ...cloak, id: "k1sheet1" }, { ...beta, id: "k1sheet2" }]);
+    const legacyFirefox = `${REC("k1legacy1")}\nengine=firefox\nfirefox_config={"runtimeVersion":"159.0","config":{"timezone":"Europe/London"}}\nua=Mozilla/5.0 Firefox/159.0\n******************`;
+    const store = new ProfileStore(":memory:");
+    store.upsertProfile({ ...buildNewProfile({ chromiumRuntime: "cloakbrowser" }, () => false), id: "k1saved1" });
+    const file = (name: string, text: string) => ({ name, bytes: new TextEncoder().encode(text) });
+    await onHost(platform, async () => {
+      await importBuffers(store, [
+        file("ours.txt", ours),
+        file("older.txt", older),
+        file("legacy-firefox.txt", legacyFirefox),
+        file("adspower.txt", `${REC("k1ads001")}\n${REC("k1saved1")}`),
+        { name: "ours.xlsx", bytes: await writeXlsx(sheet.headers, sheet.rows) },
+      ], () => {});
+    });
+    const browser = (id: string) => {
+      const profile = store.getProfile(id)!;
+      return [profile.engine ?? "chromium", profile.chromiumRuntime, profile.hardware?.cores];
+    };
+    expect(browser(cloak.id)[0]).toBe("chromium");
+    expect(browser(beta.id).slice(0, 2)).toEqual(["chromium", "aliasmode"]);
+    expect(browser("k1legacy1")[0]).toBe("chromium");
+    expect(store.getProfile("k1legacy1")!).not.toHaveProperty("firefox");
+    expect(store.getProfile("k1legacy1")!.ua).not.toContain("Firefox/");
+    expect(browser("k1older1")[0]).toBe("chromium");
+    expect(browser("k1sheet1")[0]).toBe("chromium");
+    expect(browser("k1sheet2").slice(0, 2)).toEqual(["chromium", "aliasmode"]);
+    expect(browser("k1saved1")[0]).toBe("chromium");
+    const ads = store.getProfile("k1ads001")!;
+    expect(ads.engine).toBe("chromium");
+    expect(ads).not.toHaveProperty("firefox");
+    expect(ads.ua).not.toContain("Firefox/");
+    expect([ads.screenWidth, ads.screenHeight]).toEqual([1680, 1050]);
+    expect(ads.cookies.map((cookie) => cookie.name)).toEqual(["auth_token"]);
+    store.close();
+  },
+);

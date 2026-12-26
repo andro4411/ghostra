@@ -39,7 +39,7 @@ import { proxyId } from "./proxy-pool.ts";
 import { canonicalTimezone, localeAfterProxyExit, localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
 import type { AutofillBridge } from "./autofill-bridge.ts";
 import { AUTOFILL_EXTENSION_REVISION, autofillExtensionDir } from "./autofill-extension.ts";
-import { extensionNeedsDeveloperMode, isFirefoxAddonId } from "./extensions.ts";
+import { extensionNeedsDeveloperMode } from "./extensions.ts";
 import { allocatePort, closedLoopbackPorts } from "./ports.ts";
 import {
   chromiumHasExitSwitches, chromiumMediaArgs, deriveFingerprintFlags, isMobileUserAgent, launchWindow,
@@ -1448,37 +1448,6 @@ export class Launcher {
     }
   }
 
-  /**
-   * Firefox enables a signed `<id>.xpi` in the profile's extensions folder at its next start
-   * (the engine sets autoDisableScopes 0). A list file records which files AliasMode placed,
-   * so unassigning removes only those and never an add-on the user installed in the browser.
-   */
-  private syncFirefoxAddons(profile: Profile, userDataDir: string): void {
-    const dir = join(userDataDir, "extensions");
-    const listPath = join(userDataDir, "aliasmode-addons.json");
-    let placed: string[] = [];
-    try { placed = JSON.parse(readFileSync(listPath, "utf8")); } catch {}
-    const assigned: string[] = [];
-    const missing: string[] = [];
-    for (const id of profile.extensions ?? []) {
-      if (!isFirefoxAddonId(id)) continue;
-      const addon = this.store.getExtension(id);
-      if (!addon || !existsSync(addon.loadDir)) { missing.push(id); continue; }
-      mkdirSync(dir, { recursive: true });
-      const target = join(dir, `${id}.xpi`);
-      // Copy only on change: a new file time makes Firefox reinstall the add-on.
-      if (!existsSync(target) || !readFileSync(target).equals(readFileSync(addon.loadDir))) copyFileSync(addon.loadDir, target);
-      assigned.push(id);
-    }
-    for (const id of Array.isArray(placed) ? placed : []) {
-      if (typeof id === "string" && isFirefoxAddonId(id) && !assigned.includes(id)) rmSync(join(dir, `${id}.xpi`), { force: true });
-    }
-    if (assigned.length || placed.length) writeFileSync(listPath, JSON.stringify(assigned));
-    if (missing.length) {
-      this.log(`profile ${profile.id}: assigned add-on${missing.length > 1 ? "s" : ""} ${missing.join(", ")} not installed on this device; skipped`);
-    }
-  }
-
   private assertHostCompatibility(profile: Profile): void {
     if (profile.engine === "firefox") {
       if (!profile.firefox || profile.firefox.version !== 1 || profile.firefox.runtimeVersion !== FIREFOX_RUNTIME_VERSION) {
@@ -1651,7 +1620,6 @@ export class Launcher {
     const extDirs: string[] = [];
     const missingExtensionIds: string[] = [];
     for (const id of profile.extensions ?? []) {
-      if (isFirefoxAddonId(id)) continue;
       const extension = this.store.getExtension(id);
       if (extension) extDirs.push(extension.loadDir);
       else missingExtensionIds.push(id);
@@ -2857,7 +2825,6 @@ export class Launcher {
     // Read before spawn: Firefox replaces its session files soon after it starts.
     const sessionCookies = nativeSessionLoaded && !restoreLastSession ? firefoxSessionCookies(userDataDir) : [];
     writeFirefoxStartupPage(userDataDir, restoreLastSession);
-    this.syncFirefoxAddons(profile, userDataDir);
     // A macOS profile on an Intel Mac shows a card of that Mac's GPU vendor (firefoxLaunchConfig).
     const intelMac = this.hostPlatform === "darwin" && this.hostArch === "x64" && firefoxPersonaOs(profile) === "macos"
       ? { vendor: await this.macGraphicsVendorFn() }
@@ -4598,7 +4565,6 @@ export class Launcher {
 
   private profileNeedsExtensionsDeveloperMode(profile: Profile): boolean {
     for (const id of profile.extensions ?? []) {
-      if (isFirefoxAddonId(id)) continue;
       const extension = this.store.getExtension(id);
       if (extension && extensionNeedsDeveloperMode(extension.id, extension.loadDir)) return true;
     }

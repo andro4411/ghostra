@@ -161,10 +161,9 @@ export function mergeCookies(existing: CookieRecord[], added: CookieRecord[]): C
   return [...merged.values()];
 }
 
-/** Firefox has no Chromium cookie partitions; it gets the cookies without those fields. */
-export function cookiesForEngine(cookies: CookieRecord[], engine: "chromium" | "firefox"): CookieRecord[] {
-  if (engine === "chromium") return cookies;
-  return cookies.map(({ partitionKey: _partitionKey, _crHasCrossSiteAncestor: _ancestor, ...cookie }) => cookie);
+/** Chromium cookies retain their partition metadata. */
+export function cookiesForEngine(cookies: CookieRecord[], _engine: "chromium"): CookieRecord[] {
+  return cookies;
 }
 
 /**
@@ -201,7 +200,7 @@ export function parseCookieText(text: string): CookieRecord[] {
       });
     }
   }
-  // Browsers keep a cookie at most 400 days. Chromium shortens a longer one; Firefox drops it without an error.
+  // Chromium keeps a cookie for at most 400 days and shortens longer expiries.
   const latest = Math.floor(Date.now() / 1000) + 400 * 86_400;
   const cookies = normalizeCookies(raw).cookies.map((cookie) => {
     if (cookie.expires === undefined) return cookie;

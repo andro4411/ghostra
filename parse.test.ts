@@ -76,25 +76,21 @@ test("splitRecords drops blocks without an id", () => {
   expect(recs[1]!.id).toBe("k1d0ccwr");
 });
 
-test("local TXT and XLSX exports preserve a saved Firefox config", () => {
-  const firefox = {
-    ...parseExport(SAMPLE).profiles[0]!,
-    engine: "firefox" as const,
-    firefox: {
-      version: 1 as const,
-      runtimeVersion: "156.0.1-beta.36",
-      config: { "navigator.userAgent": "Mozilla/5.0 Firefox/156.0", nested: { value: true } },
-    },
-  };
-  const txt = serializeAdsTxt([firefox]);
-  const parsed = parseExport(txt);
-  expect(parsed.errors).toEqual([]);
-  expect(parsed.profiles[0]).toMatchObject({ engine: "firefox", firefox: firefox.firefox });
-
-  const xlsx = serializeXlsxRows([firefox]);
-  expect(xlsx.headers).toEqual(expect.arrayContaining(["engine", "firefox_config"]));
-  const row = Object.fromEntries(xlsx.headers.map((header, index) => [header, xlsx.rows[0]![index]!])) as Record<string, string>;
-  expect(recordToProfile(row)!.profile).toMatchObject({ engine: "firefox", firefox: firefox.firefox });
+test("legacy Firefox exports are parsed as Chromium without Firefox-specific configuration", () => {
+  const summary = parseExport([
+    "id=legacy-firefox",
+    "engine=firefox",
+    "firefox_config={\"version\":1,\"runtimeVersion\":\"159.0\",\"config\":{\"timezone\":\"Europe/London\"}}",
+    "ua=Mozilla/5.0 Firefox/159.0",
+    "username=legacy-user",
+    "password=legacy-pass",
+    "cookie=[]",
+    "******************",
+  ].join("\n"));
+  expect(summary.errors).toEqual([]);
+  expect(summary.profiles[0]).toMatchObject({ id: "legacy-firefox", engine: "chromium", username: "legacy-user", password: "legacy-pass" });
+  expect(summary.profiles[0]).not.toHaveProperty("firefox");
+  expect(summary.profiles[0]!.ua).not.toContain("Firefox/");
 });
 
 test("legacy Chromium local exports retain their existing field shape", () => {
@@ -103,15 +99,9 @@ test("legacy Chromium local exports retain their existing field shape", () => {
   expect(serializeXlsxRows([chromium]).headers).not.toContain("engine");
 });
 
-test("local Firefox imports reject missing, unknown, or malformed config", () => {
-  for (const text of [
-    "id=firefox1\nengine=firefox\n******************",
-    "id=firefox1\nengine=webkit\nfirefox_config={}\n******************",
-    "id=firefox1\nengine=firefox\nfirefox_config={}\n******************",
-  ]) {
-    const summary = parseExport(text);
-    expect(summary.imports[0]!.validationErrors.length).toBeGreaterThan(0);
-  }
+test("unsupported non-Chromium engines remain invalid", () => {
+  const summary = parseExport("id=unsupported\nengine=webkit\n******************");
+  expect(summary.imports[0]!.validationErrors).toContain("unsupported profile engine");
 });
 
 test("normalizeCookies strips AdsPower extension cookies and normalizes sameSite", () => {
@@ -492,7 +482,7 @@ test("pasted cookies accept JSON exports and Netscape cookies.txt", () => {
   expect(parseCookieText("x.com\tTRUE\t/\tTRUE\t1800000000000\tempty")).toEqual([
     { name: "empty", value: "", domain: ".x.com", path: "/", httpOnly: false, secure: true, expires: 1_800_000_000 },
   ]);
-  // At most 400 days: Firefox drops a cookie that lives longer.
+  // At most 400 days: Chromium shortens a cookie that lives longer.
   const [far] = parseCookieText('[{"name":"far","value":"1","domain":"x.com","expires":4000000000}]');
   expect(far!.expires).toBeLessThanOrEqual(Date.now() / 1000 + 400 * 86_400);
   expect(far!.expires).toBeGreaterThan(Date.now() / 1000 + 399 * 86_400);
@@ -512,5 +502,5 @@ test("cookie merges replace the same name, domain, path and partition", () => {
   expect(mergeCookies([a, { ...a, name: "b" }], [{ ...a, domain: ".x.com", value: "2" }, { ...a, partitionKey: "https://x.com" }])).toEqual([
     { ...a, name: "b" }, { ...a, domain: ".x.com", value: "2" }, { ...a, partitionKey: "https://x.com" },
   ]);
-  expect(cookiesForEngine([{ ...a, partitionKey: "p", _crHasCrossSiteAncestor: false }], "firefox")).toEqual([a]);
+  expect(cookiesForEngine([{ ...a, partitionKey: "p", _crHasCrossSiteAncestor: false }], "chromium")).toEqual([{ ...a, partitionKey: "p", _crHasCrossSiteAncestor: false }]);
 });

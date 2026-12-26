@@ -17,7 +17,6 @@ import { chromiumDeviceScale, defaultChromiumRuntime, hostDisplayScale, hostDisp
 import { deterministicSeed, generateProfileHardware, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, platformFromUA, switchOff } from "./fingerprint.ts";
 import { hostGpuVendor } from "./host-gpu.ts";
 import { normalizeProxySpec } from "./proxy.ts";
-import { isFirefoxAddonId } from "./extensions.ts";
 import { parseStrictCustomNo, parseStrictResolution, parsePlatformOs } from "./parse.ts";
 
 export interface NewProfileInput {
@@ -240,7 +239,7 @@ export function freshIdentity(
  * timezone. Chrome extensions need Chromium.
  */
 export function withDefaultBrowser(profile: Profile, gpuVendor = newProfileGpuVendor()): Profile {
-  const engine = profile.engine ?? (profile.extensions?.some((id) => !isFirefoxAddonId(id)) ? "chromium" : defaultProfileEngine());
+  const engine = profile.engine ?? (profile.extensions?.length ? "chromium" : defaultProfileEngine());
   if (engine === "chromium") {
     const chromiumRuntime = defaultChromiumRuntime();
     const gpu = chromiumRuntime

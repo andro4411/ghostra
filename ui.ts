@@ -43,7 +43,6 @@ import { importInbox, importBuffers, prepareImportBuffers, ProfileImportError, t
 import { hostChromiumRuntime, supportsChromium155Host } from "./aliasmode-chromium.ts";
 import { buildNewProfile, defaultProfileEngine, type NewProfileInput } from "./create.ts";
 import { waitForHostGpu } from "./host-gpu.ts";
-import { firefoxGraphicsRenderer } from "./firefox-config.ts";
 import { attachTimezones, lookupExitLocation, type ExitLocation, type FetchLike } from "./geoip.ts";
 import { creationFingerprintEdits, normalizePresetName, normalizePresetSettings } from "./fingerprint-presets.ts";
 import { localeAfterProxyExit, localeForCountry, localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
@@ -52,13 +51,9 @@ import type { ProfileExport } from "./parse.ts";
 import { writeXlsx, readXlsx } from "./xlsx.ts";
 import { generateTotp } from "./totp.ts";
 import {
-  installAmoAddon,
   installExtension,
-  installFirefoxAddon,
   installWebStoreExtension,
-  isAmoSource,
-  extensionControlsProxy, isFirefoxAddonId,
-  parseAmoSlug,
+  extensionControlsProxy,
   parseWebStoreExtensionId,
   removeExtensionFiles,
   type ExtensionFetch,
@@ -67,7 +62,6 @@ import { decodePortableProfile } from "./portable-profile.ts";
 import { isSafeProfileId, PROFILE_ID_ERROR } from "./profile-id.ts";
 import { normalizeProxySpec, proxyHostPort, proxyLegacyString, type ProxyInput } from "./proxy.ts";
 import { convertMobilePersonaToDesktop, editedProfileHardware, hostPlatformOs, isMobileUserAgent } from "./fingerprint.ts";
-import { setFirefoxScreen, syncFirefoxTimezone } from "./firefox-config.ts";
 import { join, resolve, dirname } from "node:path";
 import { readdirSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { validAgentAuthorization } from "./agent-control.ts";
@@ -496,10 +490,8 @@ function appVersion(): Promise<string> {
 /** The hardware a profile is set to report, for display. Engines choose what is absent. */
 function storedHardware(p: Profile): { gpu?: string; cores?: number } | undefined {
   // The card the browser shows, which is Apple's for a macOS profile saved with another.
-  const gpu = p.firefox ? firefoxGraphicsRenderer(p) : undefined;
-  const cores = p.hardware?.cores ?? p.firefox?.config["navigator.hardwareConcurrency"];
+  const cores = p.hardware?.cores;
   const hardware = {
-    ...(typeof gpu === "string" && gpu ? { gpu } : {}),
     ...(typeof cores === "number" ? { cores } : {}),
   };
   return Object.keys(hardware).length ? hardware : undefined;
@@ -566,9 +558,6 @@ function applyEdits(p: Profile, set: Record<string, unknown>): boolean {
   if ("twofa" in set) p.twofa = String(set.twofa ?? "");
   if ("resolution" in set) {
     const r = parseStrictResolution(set.resolution);
-    if (profileEngine(p) === "firefox" && (p.screenWidth !== r.width || p.screenHeight !== r.height)) {
-      setFirefoxScreen(p, r.width, r.height);
-    }
     p.screenWidth = r.width;
     p.screenHeight = r.height;
   }
@@ -590,7 +579,6 @@ function applyEdits(p: Profile, set: Record<string, unknown>): boolean {
     // A typed timezone stays when the proxy changes and on every launch. A blank one follows the proxy.
     if (p.timezone) p.timezoneManual = true;
     else delete p.timezoneManual;
-    syncFirefoxTimezone(p);
   }
   if ("blockMedia" in set) {
     if (typeof set.blockMedia !== "boolean") throw new Error("blockMedia must be true or false");
@@ -1855,7 +1843,6 @@ export async function handleUiRequest(
       // failed lookup keeps the host timezone.
       if (profile.proxy && !("timezone" in fingerprintEdits && "locale" in fingerprintEdits)) {
         await attachTimezones([profile], options.timezoneFetch, true).catch(() => {});
-        syncFirefoxTimezone(profile);
       }
       applyEdits(profile, fingerprintEdits);
       const created = options.cloudBrowser ? await options.cloudBrowser.create(profile) : undefined;
@@ -2302,7 +2289,6 @@ export async function handleUiRequest(
           if (p && exit) {
             p.locale = localeAfterProxyExit(p, exit);
             p.timezone = exit.timezone;
-            syncFirefoxTimezone(p);
           }
         }
       }
@@ -2423,7 +2409,7 @@ export async function handleUiRequest(
     return Response.json({
       ok: true,
       extensions: await Promise.all(store.listExtensions().map(async (e) => ({
-        id: e.id, name: e.name, engine: isFirefoxAddonId(e.id) ? "firefox" : "chromium",
+        id: e.id, name: e.name, engine: "chromium",
         ...(await extensionControlsProxy(e.loadDir)
           ? { controlsProxy: true, onProxy: proxied.some((profile) => profile.extensions?.includes(e.id)) }
           : {}),
@@ -2440,8 +2426,7 @@ export async function handleUiRequest(
     try {
       const body = (await req.json()) as { source?: unknown };
       source = String(body.source ?? "").trim();
-      id = isAmoSource(source) ? "" : parseWebStoreExtensionId(source);
-      if (!id) parseAmoSlug(source);
+      id = parseWebStoreExtensionId(source);
     } catch (error) {
       return Response.json({ ok: false, error: msg(error) }, { status: 400 });
     }
@@ -2455,9 +2440,7 @@ export async function handleUiRequest(
     }
     try {
       // An addons.mozilla.org link names a slug; its add-on ID is known only after the lookup.
-      const installed = id
-        ? await installWebStoreExtension(source, options.paths?.extensions, options.extensionFetch)
-        : await installAmoAddon(source, options.paths?.extensions, options.extensionFetch);
+      const installed = await installWebStoreExtension(source, options.paths?.extensions, options.extensionFetch);
       const alreadyInstalled = !id && !!store.getExtension(installed.id);
       id = installed.id;
       try {
@@ -2489,11 +2472,9 @@ export async function handleUiRequest(
       for (const [, value] of form) {
         if (!(value instanceof File)) continue;
         const bytes = new Uint8Array(await value.arrayBuffer());
-        const fallback = value.name.replace(/\.(zip|crx|xpi)$/i, "");
+        const fallback = value.name.replace(/\.(zip|crx)$/i, "");
         const chromeId = "ext" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
-        const { id, loadDir, name } = /\.xpi$/i.test(value.name)
-          ? await installFirefoxAddon(bytes, fallback, options.paths?.extensions)
-          : { id: chromeId, ...await installExtension(bytes, chromeId, fallback, options.paths?.extensions) };
+        const { id, loadDir, name } = { id: chromeId, ...await installExtension(bytes, chromeId, fallback, options.paths?.extensions) };
         store.addExtension({ id, name, loadDir });
         installed.push({ id, name });
       }
@@ -2540,9 +2521,8 @@ export async function handleUiRequest(
       const add = body.op !== "remove";
       if (!ids.length || !extId) return Response.json({ ok: false, error: "ids and extensionId required" }, { status: 400 });
       if (add && !store.getExtension(extId)) return Response.json({ ok: false, error: "unknown extension" }, { status: 404 });
-      // A Chrome extension goes only to Chromium profiles and a Firefox add-on only to Firefox profiles.
-      const engine = isFirefoxAddonId(extId) ? "firefox" : "chromium";
-      const targets = add ? ids.filter((id) => profileEngine(store.getProfile(id)) === engine) : ids;
+      // GHOSTRA supports Chromium extensions only.
+      const targets = ids;
       // An open browser loads the change at its next start.
       return Response.json({ ok: true, updated: store.assignExtension(targets, extId, add) });
     } catch (e) {
@@ -2573,7 +2553,6 @@ export async function handleUiRequest(
       delete current.timezoneManual;
       delete current.localeManual;
       current.locale = localeForCountry(location.country) ?? localeForTimezone(location.timezone);
-      syncFirefoxTimezone(current);
       store.upsertProfile(current);
       return Response.json({ ok: true, timezone: current.timezone, locale: current.locale, ...restartRequired(store, id) });
     } catch (error) {
@@ -2859,11 +2838,9 @@ export async function handleUiRequest(
           if (liveProxyChanged && live.proxy && !("timezone" in set)) {
             const location = await lookupExitLocation(live.proxy, options.timezoneFetch);
             if (location) { live.locale = localeAfterProxyExit(live, location); live.timezone = location.timezone; }
-            syncFirefoxTimezone(live);
           } else if (liveProxyChanged && !("timezone" in set)) {
             live.timezone = "";
-            syncFirefoxTimezone(live);
-          }
+            }
           const committed = await (options.cloudBrowser.commitLiveEdit?.(live) ?? Promise.resolve(false));
           if (!committed) {
             return Response.json(
@@ -2908,7 +2885,6 @@ export async function handleUiRequest(
         if (location) {
           p.locale = localeAfterProxyExit(p, location);
           p.timezone = location.timezone;
-          syncFirefoxTimezone(p);
         }
       }
       if (!remote) store.applyGroupExtensionDefaults(p, previousGroup, "extensions" in set);

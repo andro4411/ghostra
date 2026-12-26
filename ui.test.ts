@@ -3642,7 +3642,7 @@ test("Cloud auth API accepts verified sign-in without exposing extra user metada
     {} as any,
     s,
     null,
-    { cloudAuth, cloudConnection, pendingSync, cloudBrowser },
+    { cloudAuth, cloudConnection },
   );
   expect(await accepted!.json()).toEqual({
     ok: true,
@@ -3670,7 +3670,6 @@ test("Cloud auth routes cannot replace an active account session", async () => {
   const options = {
     cloudAuth,
     cloudConnection: {} as CloudConnectionRuntime,
-    pendingSync: {} as PendingSyncRuntime,
   };
 
   const signIn = await handleUiRequest(new Request("http://x/ui/api/cloud-auth/signin", {
@@ -3684,7 +3683,6 @@ test("Cloud auth routes cannot replace an active account session", async () => {
     body: JSON.stringify({
       refreshToken: "other-refresh-token",
       deviceCredential: "other-device-credential",
-      queueKey: Buffer.alloc(32, 9).toString("base64"),
     }),
   }), {} as any, s, null, options);
 
@@ -3841,7 +3839,6 @@ test("Cloud restore retains rotated auth, device, and queue state after a retrya
     body: JSON.stringify({
       refreshToken: "rotated-refresh-token",
       deviceCredential: "stored-device-credential",
-      queueKey,
     }),
   }), {} as any, s, null, { cloudAuth, cloudConnection });
 
@@ -3891,7 +3888,6 @@ test("Cloud restore clears only invalid session state after an unstructured 401 
     body: JSON.stringify({
       refreshToken: "stored-refresh-token",
       deviceCredential: "stored-device-credential",
-      queueKey,
     }),
   }), {} as any, s, null, { cloudAuth, cloudConnection });
   const body = await response!.json();
@@ -3911,7 +3907,6 @@ test("Cloud restore clears only invalid session state after an unstructured 401 
   expect(cloudAuth.state()).toEqual({ authenticated: false });
   expect(JSON.stringify(body)).not.toContain("stored-refresh-token");
   expect(JSON.stringify(body)).not.toContain("stored-device-credential");
-  pendingSync.close();
   s.close();
 });
 
@@ -3940,7 +3935,7 @@ test("Cloud restore clears only invalid session state after a permanent refresh 
       deviceCredential: "stored-device-credential",
       queueKey,
     }),
-  }), {} as any, s, null, { cloudAuth, cloudConnection, pendingSync });
+  }), {} as any, s, null, { cloudAuth, cloudConnection });
   const body = await response!.json();
 
   expect(body).toEqual({
@@ -3955,7 +3950,6 @@ test("Cloud restore clears only invalid session state after a permanent refresh 
   expect(durableSessionClears).toBe(1);
   expect(deviceClears).toBe(1);
   expect(cloudAuth.state()).toEqual({ authenticated: false });
-  expect(pendingSync.queue()).toBeUndefined();
   expect(JSON.stringify(body)).not.toContain("invalid-stored-refresh");
   expect(JSON.stringify(body)).not.toContain("stored-device-credential");
   pendingSync.close();

@@ -64,7 +64,6 @@ import {
 import { McpTunnelRuntime } from "./mcp-tunnel.ts";
 import { PendingSyncQueue, PendingSyncRuntime } from "./pending-sync.ts";
 import { encodePortableProfile } from "./portable-profile.ts";
-import { createFirefoxProfileConfig } from "./firefox-config.ts";
 import type { Profile, ProfileEngine } from "./types.ts";
 import { SupabaseAuthClient } from "./supabase-auth.ts";
 import { systemProxyFetch } from "./system-proxy.ts";
@@ -2443,10 +2442,6 @@ async function runCloudLauncherSmoke(paths: StatePaths, rest: string[]): Promise
     1,
     smokeProxy?.profileProxy ?? null,
   );
-  if (engine === "firefox") {
-    profile.engine = engine;
-    profile.firefox = createFirefoxProfileConfig(profile.screenWidth, profile.screenHeight);
-  }
   if (flag(rest, "chromium-runtime") === "aliasmode") profile.chromiumRuntime = "aliasmode";
   let payload = encodePortableProfile(profile, JSON.stringify({
     cookies: [{

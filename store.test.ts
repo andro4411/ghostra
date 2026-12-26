@@ -71,7 +71,7 @@ test("store rejects new Firefox profiles after the Chromium-only migration", () 
   store.close();
 });
 
-test("opening the store migrates a legacy browser profile to Chromium without dropping local data", () => {
+test("opening the store migrates a legacy browser profile to Chromium and retains ownership for safe shutdown", () => {
   const dir = mkdtempSync(join(tmpdir(), "ghostra-chromium-migration-"));
   const path = join(dir, "profiles.sqlite");
   const id = "legacy-browser-profile";
@@ -116,7 +116,7 @@ test("opening the store migrates a legacy browser profile to Chromium without dr
     expect(migrated.proxy).toEqual(profile.proxy);
     expect(migrated.cookies).toEqual(profile.cookies);
     expect(migrated.fingerprintSeed).toBe(profile.fingerprintSeed);
-    expect(store.getLaunch(id)).toBeNull();
+    expect(store.getLaunch(id)).toMatchObject({ engine: "firefox", pid: 123, debugPort: 4321, userDataDir: profileDir });
     expect(readFileSync(join(profileDir, "prefs.js"), "utf8")).toBe("legacy browser profile data");
     const db = new Database(path);
     const row = db.query("SELECT engine, firefox_config_json, session_json, pending_cookies_json FROM profiles WHERE id = ?").get(id) as any;

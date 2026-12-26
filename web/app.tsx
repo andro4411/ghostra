@@ -4579,17 +4579,12 @@ function App() {
           ) : appMode ? (
             <>
               <h1 id="onboarding-title">{t("How do you want to use AliasMode?")}</h1>
-              <p>{t("Choose where browser profiles live for this installation.")}</p>
+              <p>{t("Browser profiles and browser data are stored locally on this computer.")}</p>
               <div className="mode-options">
-                <button className="mode-option primary" type="button" disabled={modeBusy} onClick={() => chooseMode("cloud")}>
-                  <span className="badge"><Icon name="cloud" className="lg" /></span>
-                  <strong>AliasMode Cloud</strong>
-                  <span>{t("Sync your profiles across your computers and work with your team.")}</span>
-                </button>
-                <button className="mode-option" type="button" disabled={modeBusy} onClick={() => chooseMode("local")}>
+                <button className="mode-option primary" type="button" disabled={modeBusy} onClick={() => chooseMode("local")}>
                   <span className="badge"><Icon name="laptop" className="lg" /></span>
                   <strong>AliasMode Local</strong>
-                  <span>{t("No account. Profile data stays on this computer and analytics is off.")}</span>
+                  <span>{t("No account required. Profile data stays on this computer.")}</span>
                 </button>
               </div>
               {modeErr && <div className="mode-error" role="alert">{modeErr}</div>}

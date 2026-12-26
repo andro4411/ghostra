@@ -1,4 +1,4 @@
-import { normalizeProfileEngine } from "./firefox-config.ts";
+import { normalizeProfileEngine } from "./profile-engine.ts";
 import { normalizeProfileHardware, normalizeProfileIdentity } from "./fingerprint.ts";
 import type { CookieRecord, Profile } from "./types.ts";
 import { MAX_CUSTOM_NO_LENGTH, MAX_SCREEN_DIMENSION, MIN_SCREEN_HEIGHT, MIN_SCREEN_WIDTH } from "./parse.ts";

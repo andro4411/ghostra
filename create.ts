@@ -11,7 +11,8 @@
  */
 
 import type { Profile, ProfileEngine, ProxySpec } from "./types.ts";
-import { completeProfileFingerprint, createFirefoxProfileConfig, firefoxPersonaOs, normalizeChromiumRuntime, syncFirefoxTimezone } from "./firefox-config.ts";
+import { createFirefoxProfileConfig, firefoxPersonaOs, syncFirefoxTimezone } from "./firefox-config.ts";
+import { completeProfileFingerprint, normalizeChromiumRuntime } from "./profile-engine.ts";
 import { chromiumDeviceScale, defaultChromiumRuntime, hostDisplayScale, hostDisplaySize } from "./aliasmode-chromium.ts";
 import { deterministicSeed, generateProfileHardware, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, platformFromUA, switchOff } from "./fingerprint.ts";
 import { hostGpuVendor } from "./host-gpu.ts";

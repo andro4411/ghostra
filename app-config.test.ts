@@ -14,31 +14,33 @@ describe("AliasMode app config", () => {
     });
   });
 
-  test("Cloud mode requires HTTPS except for loopback development", () => {
+  test("legacy Cloud config migrates to Local while retaining a validated service URL", () => {
     expect(() => parseAppConfig({ version: 1, mode: "cloud", cloudUrl: "http://example.com", localAnalytics: false }))
       .toThrow("Cloud URL must use HTTPS");
-    expect(parseAppConfig({ version: 1, mode: "cloud", cloudUrl: "http://127.0.0.1:54321", localAnalytics: false }).cloudUrl)
-      .toBe("http://127.0.0.1:54321");
+    expect(parseAppConfig({ version: 1, mode: "cloud", cloudUrl: "http://127.0.0.1:54321", localAnalytics: false }))
+      .toMatchObject({ mode: "local", cloudUrl: "http://127.0.0.1:54321" });
   });
 
   test("writes normalized config atomically", () => {
     const root = mkdtempSync(join(tmpdir(), "aliasmode-config-"));
     const path = join(root, "config.json");
     const store = new AppConfigStore(path);
-    expect(store.setMode("cloud", "https://cloud.aliasmode.test/")).toEqual({
+    expect(store.setMode("local", "https://cloud.aliasmode.test/")).toEqual({
       version: 1,
-      mode: "cloud",
+      mode: "local",
       cloudUrl: "https://cloud.aliasmode.test",
       localAnalytics: false,
     });
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(store.read());
   });
 
-  test("switching to Local removes the Cloud endpoint", () => {
+  test("local profile mode preserves the Cloud URL for account-backed services", () => {
     const root = mkdtempSync(join(tmpdir(), "aliasmode-config-"));
     const store = new AppConfigStore(join(root, "config.json"));
-    store.setMode("cloud", "https://cloud.aliasmode.test");
-    expect(store.setMode("local")).toEqual({ version: 1, mode: "local", localAnalytics: false });
+    store.setMode("local", "https://cloud.aliasmode.test");
+    expect(store.setMode("local")).toEqual({
+      version: 1, mode: "local", cloudUrl: "https://cloud.aliasmode.test", localAnalytics: false,
+    });
   });
 
   test("legacy HUB_URL never handles an explicit Local or Cloud selection", () => {

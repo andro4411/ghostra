@@ -30,7 +30,6 @@ import {
   CloudProfileEditor,
   cloudProfileEditorErrorStatus,
 } from "./cloud-profile-editor.ts";
-import type { PendingSyncRuntime } from "./pending-sync.ts";
 import type { StatePaths } from "./paths.ts";
 import type { ChromiumRuntime, FingerprintVerdict, Profile, CookieRecord, ProxySpec } from "./types.ts";
 import { checkProxy as runProxyCheck, type ProxyCheckResult } from "./proxy-check.ts";
@@ -629,7 +628,6 @@ export interface UiRuntimeOptions {
   defaultCloudUrl?: string;
   cloudAuth?: CloudAuthRuntime;
   cloudConnection?: CloudConnectionRuntime;
-  pendingSync?: PendingSyncRuntime;
   cloudBrowser?: CloudBrowserLifecycle;
   mcpTunnel?: McpTunnelLifecycle;
   health?: UiHealthMetadata | null;
@@ -1394,7 +1392,6 @@ export async function handleUiRequest(
       }
       if (pathname === "/ui/api/cloud-auth/signout") {
         await options.mcpTunnel?.disconnect();
-        options.pendingSync?.close();
         options.cloudConnection?.clearDevice();
         await options.cloudAuth.signOut();
         return Response.json({ ok: true });

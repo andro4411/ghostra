@@ -954,8 +954,8 @@ test("CLI dispatches the session worker before normal command parsing", async ()
   ]);
 });
 
-test("desktop first run starts on Cloud sign-in; background and CLI runs do not", () => {
-  expect(desktopFirstRunMode(true, {})).toBe("cloud");
+test("desktop first run starts with local profile storage", () => {
+  expect(desktopFirstRunMode(true, {})).toBe("local");
   expect(desktopFirstRunMode(true, { ALIASMODE_BACKGROUND: "1" })).toBe("local");
   expect(desktopFirstRunMode(false, {})).toBeNull();
 });
@@ -1011,14 +1011,15 @@ test("blank Cloud overrides fall back to official configuration", () => {
   });
 });
 
-test("Local mode does not initialize or validate Cloud configuration", () => {
-  const invalidEnv = {
-    ALIASMODE_CLOUD_URL: "not a URL",
-    ALIASMODE_SUPABASE_URL: "not a URL",
-    ALIASMODE_SUPABASE_ANON_KEY: "",
-  };
-  expect(selectedCloudUrl(localMode, invalidEnv)).toBe("not a URL");
-  expect(cloudRuntimeConfiguration(localMode, invalidEnv)).toBeNull();
+test("Cloud account configuration remains available in Local profile mode", () => {
+  expect(cloudRuntimeConfiguration(localMode, {})).toEqual({
+    apiUrl: OFFICIAL_CLOUD_URL,
+    authUrl: OFFICIAL_CLOUD_URL,
+    anonKey: OFFICIAL_CLOUD_ANON_KEY,
+  });
+  expect(cloudRuntimeConfiguration(localMode, {
+    ALIASMODE_CLOUD_URL: "https://account-services.example",
+  })?.apiUrl).toBe("https://account-services.example");
 });
 
 test("Cloud mode rejects invalid explicit configuration", () => {

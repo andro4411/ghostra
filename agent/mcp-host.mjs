@@ -422,6 +422,9 @@ function errorResult(error) {
 
 function profileInput(args) {
   const { temporary = false, proxyFrom, ...input } = args;
+  if (input.engine !== undefined && input.engine !== "chromium") {
+    throw new Error("only Chromium profiles are supported");
+  }
   return { input, temporary, ...(proxyFrom === undefined ? {} : { proxyFrom }) };
 }
 

@@ -1583,5 +1583,7 @@
   "The link from your proxy provider that gives a new IP when it is opened. It stays on this computer.": "Ссылка от вашего прокси-провайдера, открытие которой даёт новый IP. Она хранится только на этом компьютере.",
   "Remove link": "Удалить ссылку",
   "Changing the IP of {name}…": "Меняем IP профиля «{name}»…",
-  "Change the IP of {profile}": "Сменить IP профиля «{profile}»"
+  "Change the IP of {profile}": "Сменить IP профиля «{profile}»",
+  "Browser profiles and browser data are stored locally on this computer.": "Профили браузера и данные браузера хранятся локально на этом компьютере.",
+  "No account required. Profile data stays on this computer.": "Учётная запись не требуется. Данные профилей остаются на этом компьютере."
 }

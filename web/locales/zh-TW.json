@@ -1583,5 +1583,7 @@
   "The link from your proxy provider that gives a new IP when it is opened. It stays on this computer.": "代理供應商提供的連結，開啟後即可取得新 IP。它僅保存在本機。",
   "Remove link": "移除連結",
   "Changing the IP of {name}…": "正在更換 {name} 的 IP…",
-  "Change the IP of {profile}": "更換 {profile} 的 IP"
+  "Change the IP of {profile}": "更換 {profile} 的 IP",
+  "Browser profiles and browser data are stored locally on this computer.": "瀏覽器設定檔和瀏覽器資料都儲存在這台電腦本機。",
+  "No account required. Profile data stays on this computer.": "不需要帳戶。設定檔資料會保留在這台電腦上。"
 }

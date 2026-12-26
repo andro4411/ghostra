@@ -22,7 +22,8 @@ import type {
   ProfileEngine,
   ProxySpec,
 } from "./types.ts";
-import { completeProfileFingerprint, normalizeChromiumRuntime, normalizeProfileEngine } from "./firefox-config.ts";
+import { normalizeChromiumRuntime, normalizeProfileEngine } from "./profile-engine.ts";
+import { localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
 import { normalizeProfileHardware, normalizeProfileIdentity } from "./fingerprint.ts";
 import { normalizeProxySpec } from "./proxy.ts";
 import { assertSafeProfileId } from "./profile-id.ts";
@@ -356,7 +357,7 @@ export class ProfileStore {
       for (const row of rows) {
         // Corrupt identities must still fail when read, not prevent the whole store from opening.
         let profile: Profile;
-        try { profile = completeProfileFingerprint(rowToProfile(row)); } catch { continue; }
+        try { profile = completeChromiumProfileLocale(rowToProfile(row)); } catch { continue; }
         if (profile.locale !== row.locale || profile.ua !== row.ua) {
           update.run(profile.locale!, profile.ua, profile.id);
         }
@@ -405,7 +406,7 @@ export class ProfileStore {
     // An edit or re-import that omits stored hardware keeps it. setHardware clears it.
     const storedHardware = existing?.hardware_json || "";
     if (!p.hardware && storedHardware) p = { ...p, hardware: JSON.parse(storedHardware) };
-    if (!this.getLaunch(p.id)) p = completeProfileFingerprint(p);
+    if (!this.getLaunch(p.id)) p = completeChromiumProfileLocale(p);
     const browser = normalizeProfileEngine(p.engine, p.firefox);
     if (p.proxy && p.proxyError) throw new Error("profile cannot contain both a valid proxy and a proxy quarantine error");
     const proxy = p.proxyError ? null : normalizeProxySpec(p.proxy);
@@ -478,7 +479,7 @@ export class ProfileStore {
         $engine: browser.engine,
         $chromiumRuntime: chromiumRuntime ?? "",
         $hardware: hardwareJson,
-        $firefox: browser.firefox ? JSON.stringify(browser.firefox) : "",
+        $firefox: "",
         $acc: p.accId,
         $name: p.name,
         $group: p.group,
@@ -1385,6 +1386,11 @@ function optionalJson<T>(key: string, raw: unknown): Record<string, T> {
   }
 }
 
+function completeChromiumProfileLocale(profile: Profile): Profile {
+  const locale = normalizeProfileLocale(profile.locale) ?? localeForTimezone(profile.timezone);
+  return { ...profile, locale };
+}
+
 function rowToProfile(row: any): Profile {
   const browser = normalizeProfileEngine(row.engine, readStoredFirefoxConfig(row.firefox_config_json));
   const stored = readStoredProxy(row.proxy_json, row.proxy_error);
@@ -1394,7 +1400,6 @@ function rowToProfile(row: any): Profile {
     ...(row.chromium_runtime ? { chromiumRuntime: normalizeChromiumRuntime(row.chromium_runtime, browser.engine) } : {}),
     ...(row.hardware_json ? { hardware: normalizeProfileHardware(JSON.parse(row.hardware_json)) } : {}),
     ...(row.identity_json ? { identity: normalizeProfileIdentity(JSON.parse(row.identity_json)) } : {}),
-    ...(browser.firefox ? { firefox: browser.firefox } : {}),
     accId: row.acc_id ?? "",
     name: row.name ?? "",
     group: row.group ?? "",

@@ -9,7 +9,7 @@ import webglDataPath from "./node_modules/camoufox-js/dist/data-files/webgl_data
 import { Database } from "bun:sqlite";
 import { isIP } from "node:net";
 import { availableParallelism } from "node:os";
-import type { ChromiumRuntime, FirefoxProfileConfig, JsonValue, Profile, ProfileEngine } from "./types.ts";
+import type { FirefoxProfileConfig, JsonValue, Profile } from "./types.ts";
 import fonts from "camoufox-js/dist/mappings/fonts.config.js";
 import { deterministicSeed, launchWindow, platformFromUA, seedFraction } from "./fingerprint.ts";
 import { canonicalTimezone, localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
@@ -782,38 +782,6 @@ function configuredFirefoxLocale(config: Record<string, JsonValue>): string | un
   return normalizeProfileLocale(value);
 }
 
-/** Complete missing identity only at creation or closed-profile persistence boundaries. */
-export function completeProfileFingerprint(profile: Profile): Profile {
-  const saved = profile.firefox?.config;
-  const locale = normalizeProfileLocale(profile.locale)
-    ?? (saved ? configuredFirefoxLocale(saved) : undefined)
-    ?? localeForTimezone(profile.timezone);
-  if (profile.engine !== "firefox" || !profile.firefox) return { ...profile, locale };
-
-  profile = updateFirefoxRuntime(profile);
-  const config = { ...profile.firefox!.config };
-  if (profile.timezone) config.timezone = canonicalTimezone(profile.timezone);
-  const tag = new Intl.Locale(locale);
-  const previousLocale = configuredFirefoxLocale(config);
-  config["locale:language"] = tag.language;
-  if (tag.region) config["locale:region"] = tag.region;
-  else delete config["locale:region"];
-  if (tag.script) config["locale:script"] = tag.script;
-  else delete config["locale:script"];
-  config["navigator.language"] = locale;
-  if (!config["locale:all"] || previousLocale !== locale) {
-    config["locale:all"] = [...new Set([locale, tag.language])].join(", ");
-  }
-  if (config["navigator.languages"] !== undefined && previousLocale !== locale) {
-    config["navigator.languages"] = [...new Set([locale, tag.language])];
-  }
-  if (config.fonts === undefined) {
-    const platform = firefoxPersonaOs(profile, config);
-    config.fonts = [...fonts[platform === "macos" ? "mac" : platform === "linux" ? "lin" : "win"]];
-  }
-  return { ...profile, locale, firefox: { ...profile.firefox!, config } };
-}
-
 export function syncFirefoxTimezone(profile: Profile): void {
   if (profile.engine !== "firefox") return;
   if (!profile.firefox) throw new Error("Firefox profile is missing its saved configuration");
@@ -840,25 +808,6 @@ export function normalizeFirefoxProfileConfig(value: unknown): FirefoxProfileCon
     runtimeVersion: value.runtimeVersion.trim(),
     config: normalizeJsonRecord(value.config),
   };
-}
-
-/** Missing legacy engine values mean Chromium; new or un-migrated Firefox records are rejected. */
-export function normalizeProfileEngine(value: unknown, firefox: unknown): {
-  engine: "chromium";
-} {
-  if (value !== undefined && value !== null && value !== "" && value !== "chromium") {
-    throw new Error("only Chromium profiles are supported");
-  }
-  if (firefox !== undefined) throw new Error("Firefox profile configuration is no longer supported");
-  return { engine: "chromium" };
-}
-
-/** Absent, empty, or "cloakbrowser" means the CloakBrowser runtime, which is stored as no runtime. */
-export function normalizeChromiumRuntime(value: unknown, engine: ProfileEngine): ChromiumRuntime | undefined {
-  if (value === undefined || value === null || value === "") return undefined;
-  if (value !== "aliasmode" && value !== "cloakbrowser") throw new Error("unsupported Chromium runtime");
-  if (engine !== "chromium") throw new Error("only Chromium profiles can choose a Chromium runtime");
-  return value === "aliasmode" ? value : undefined;
 }
 
 function normalizeJsonRecord(value: Record<string, unknown>): Record<string, JsonValue> {

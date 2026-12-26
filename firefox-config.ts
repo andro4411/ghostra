@@ -14,7 +14,7 @@ import fonts from "camoufox-js/dist/mappings/fonts.config.js";
 import { deterministicSeed, launchWindow, platformFromUA, seedFraction } from "./fingerprint.ts";
 import { canonicalTimezone, localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
 import { isSoftwareRenderer } from "./software-host.ts";
-import { firefoxMediaDevices, firefoxSpeechdGrid, firefoxVoices, type PersonaOs } from "./firefox-media.ts";
+
 import type { ProfileGeolocation } from "./geoip.ts";
 
 type PersonaOs = "windows" | "macos" | "linux";
@@ -389,19 +389,6 @@ export function firefoxLaunchConfig(
   if (Number(config["navigator.hardwareConcurrency"]) > hostCores) config["navigator.hardwareConcurrency"] = hostCores;
   // With the stock list every profile of one OS shows the same fonts.
   if (isStrings(config.fonts)) config.fonts = firefoxProfileFonts(os, config.fonts, (group) => seedFraction(seed(`fonts:${group}`)), !fontsDir);
-  // A persona of this computer's OS gets this computer's own voices, as stock Firefox shows them (a
-  // list of our own is a tell: sites read the Camoufox voice list alone). Another OS's persona gets a
-  // list measured on that OS: a speech-dispatcher grid for Linux, the voice lists for Windows and macOS.
-  if (os !== hostOs && config.voices === undefined && config["voices:speechd"] === undefined) {
-    if (os === "linux") config["voices:speechd"] = firefoxSpeechdGrid(seed("voices"));
-    else {
-      config.voices = firefoxVoices(os, firefoxStartupLocale(profile), seed("voices"));
-      config["voices:blockIfNotDefined"] ??= true;
-    }
-  }
-  if (!Object.keys(config).some((key) => key.startsWith("mediaDevices:"))) {
-    Object.assign(config, firefoxMediaDevices(os, seed("mediaDevices")));
-  }
   // Windows' own text shortcuts and AltGr key code, where the engine would use this computer's.
   if (os === "windows" && hostOs !== "windows") config["input:windowsKeyboard"] ??= true;
   // The engine shows the label in the native window title, adding its own separator, and next to the

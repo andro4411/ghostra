@@ -791,10 +791,9 @@ function profileFields(p: ProfileExport): Record<string, string> {
     extensions: (p.extensions ?? []).join(","),
     tags: (p.tags ?? []).join(","),
     notes: p.notes ?? "",
-    engine: p.engine ?? "chromium",
-    firefox_config: p.firefox ? JSON.stringify(p.firefox) : "",
-    // Named for every Chromium profile: an import that names none gets the computer's default browser.
-    chromium_runtime: p.engine === "firefox" ? "" : p.chromiumRuntime ?? "cloakbrowser",
+    engine: "chromium",
+    // Exports are always Chromium; legacy Firefox-only settings are never written again.
+    chromium_runtime: p.chromiumRuntime ?? "cloakbrowser",
     hardware_cores: p.hardware ? String(p.hardware.cores) : "",
     identity: p.identity ? JSON.stringify(p.identity) : "",
     // Attested fields: a photograph of the identity, never an input to one.
@@ -814,7 +813,6 @@ const TXT_KEYS = [
   "email", "emailpassword", "fakey", "cookie", "proxytype", "proxy", "ua", "resolution",
   ...RESTORED_KEYS, ...FP_BLOCK_KEYS, "session", "session_source",
 ] as const;
-const FIREFOX_EXPORT_KEYS = ["engine", "firefox_config"] as const;
 
 /**
  * Columns of the Excel export. Same fields as the .txt block, but with `id`
@@ -826,14 +824,16 @@ export const XLSX_COLUMNS = [
   "email", "emailpassword", "fakey", "cookie", "proxytype", "proxy", "ua", "resolution",
   ...RESTORED_KEYS, "notes", ...FP_BLOCK_KEYS, "session", "session_source",
 ] as const;
-const FIREFOX_XLSX_COLUMNS = [...XLSX_COLUMNS, ...FIREFOX_EXPORT_KEYS] as const;
 
 /** Serialize profiles to the AdsPower `key=value` export format. */
 export function serializeAdsTxt(profiles: ProfileExport[]): string {
   const blocks = profiles.map((p) => {
     const f = profileFields(p);
-    const keys: readonly string[] = p.engine === "firefox" ? [...TXT_KEYS, ...FIREFOX_EXPORT_KEYS]
-      : [...TXT_KEYS, "chromium_runtime", ...(p.hardware ? ["hardware_cores"] : []), ...(p.identity ? ["identity"] : [])];
+    const keys: readonly string[] = [
+      ...TXT_KEYS, "chromium_runtime",
+      ...(p.hardware ? ["hardware_cores"] : []),
+      ...(p.identity ? ["identity"] : []),
+    ];
     // One line per field, so a note of several lines becomes one.
     const notes = f.notes ? [`notes=${f.notes.replace(/\s*\r?\n\s*/g, " ")}`] : [];
     return [...keys.map((k) => `${k}=${f[k]}`), ...notes, "******************"].join("\n");
@@ -848,8 +848,8 @@ export function serializeAdsTxt(profiles: ProfileExport[]): string {
  */
 export function serializeXlsxRows(profiles: ProfileExport[]): { headers: string[]; rows: string[][] } {
   const columns: readonly string[] = [
-    ...(profiles.some((profile) => profile.engine === "firefox") ? FIREFOX_XLSX_COLUMNS : XLSX_COLUMNS),
-    ...(profiles.some((profile) => profile.engine !== "firefox") ? ["chromium_runtime"] : []),
+    ...XLSX_COLUMNS,
+    "chromium_runtime",
     ...(profiles.some((profile) => profile.hardware) ? ["hardware_cores"] : []),
     ...(profiles.some((profile) => profile.identity) ? ["identity"] : []),
   ];

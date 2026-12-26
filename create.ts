@@ -33,7 +33,7 @@ export interface NewProfileInput {
   twofa?: string;
   proxy?: { type?: string; host?: string; port?: string; user?: string; pass?: string } | null;
   /**
-   * "1920x1080" / "1920*1080"; empty → this computer's display for Firefox, else a random realistic
+   * "1920x1080" / "1920*1080"; empty → a realistic Chromium screen at least as large as the host display
    * resolution no smaller than that display.
    */
   screen?: string;

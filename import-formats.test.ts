@@ -110,24 +110,20 @@ test("provider parser reads Dolphin Anty and HideMyAcc spreadsheet columns", asy
 });
 
 test("legacy Firefox XLSX exports are converted to Chromium before persistence", async () => {
-  const chromium = parseExport("id=local-chromium\nname=Chromium\ncookie=[]\n******************").profiles[0]!;
-  const legacyFirefox = {
-    ...parseExport("id=local-firefox\nname=Firefox\ncookie=[]\n******************").profiles[0]!,
-    engine: "firefox" as const,
-    firefox: {
-      version: 1 as const,
-      runtimeVersion: "156.0.1-beta.36",
-      config: { "navigator.userAgent": "Mozilla/5.0 Firefox/156.0" },
-    },
-  };
-  const { headers, rows } = serializeXlsxRows([chromium, legacyFirefox]);
+  const headers = ["id", "name", "cookie", "engine", "firefox_config", "ua", "username", "password"];
+  const rows = [[
+    "local-firefox", "Legacy profile", "[]", "firefox",
+    JSON.stringify({ version: 1, runtimeVersion: "159.0", config: { timezone: "Europe/London" } }),
+    "Mozilla/5.0 Firefox/159.0", "legacy-user", "legacy-pass",
+  ]];
   const summary = await parseImportFile("profiles.xlsx", await writeXlsx(headers, rows));
-  expect(summary.profiles).toHaveLength(2);
-  const converted = summary.profiles.find((profile) => profile.id === legacyFirefox.id)!;
-  expect(converted.engine).toBe("chromium");
+  expect(summary.profiles).toHaveLength(1);
+  const converted = summary.profiles[0]!;
+  expect(converted).toMatchObject({
+    id: "local-firefox", engine: "chromium", username: "legacy-user", password: "legacy-pass",
+  });
   expect(converted).not.toHaveProperty("firefox");
   expect(converted.ua).not.toContain("Firefox/");
-  expect(summary.profiles.find((profile) => profile.id === chromium.id)?.engine).toBe("chromium");
 });
 
 test("provider parser accepts readable Multilogin and Donut-style wrappers", async () => {

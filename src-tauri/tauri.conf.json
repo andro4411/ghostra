@@ -15,7 +15,7 @@
   "bundle": {
     "active": true,
     "publisher": "GHOSTRA",
-    "copyright": "Copyright © 2026 Xreacher",
+    "copyright": "Copyright © 2026 GHOSTRA",
     "createUpdaterArtifacts": true,
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],

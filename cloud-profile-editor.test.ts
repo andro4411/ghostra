@@ -2,9 +2,7 @@ import { expect, test } from "bun:test";
 import { CloudApiError } from "./cloud-client.ts";
 import { CloudProfileEditor } from "./cloud-profile-editor.ts";
 import { proxyId } from "./proxy-pool.ts";
-import type { PortableProfileV1, PortableProfileV2 } from "./contracts/cloud-v1.ts";
-import { completeProfileFingerprint } from "./profile-engine.ts";
-import { launchWindow } from "./fingerprint.ts";
+import type { PortableProfileV1 } from "./contracts/cloud-v1.ts";
 import { decodePortableProfile } from "./portable-profile.ts";
 import { localeForTimezone } from "./profile-locale.ts";
 import { sessionBundleSignature } from "./session.ts";
@@ -40,55 +38,27 @@ function payload(): PortableProfileV1 {
   };
 }
 
-function firefoxPayload(): PortableProfileV2 {
-  const legacy = payload();
-  return {
-    ...legacy,
-    schemaVersion: 2,
-    profile: {
-      ...legacy.profile,
-      engine: "firefox",
-      extensionAssignments: [],
-      firefox: {
-        version: 1,
-        runtimeVersion: "156.0.1-beta.36",
-        config: { "navigator.userAgent": "Mozilla/5.0 Firefox/156.0", timezone: "Etc/UTC" },
-      },
-    },
-  };
-}
 
-test("Cloud fingerprint edits round-trip manual timezone and OS without changing the session", async () => {
-  for (const engine of ["chromium", "firefox"] as const) {
-    const authoritative = { ...response(), payload: engine === "firefox" ? firefoxPayload() : payload() };
-    const session = structuredClone(authoritative.payload.session);
-    const calls: string[][] = [];
-    authoritative.payload.profile.locale = "fr-CA";
-    const expected = completeProfileFingerprint(decodePortableProfile(authoritative.payload).profile);
-    const editor = new CloudProfileEditor({
-      getProfile: async () => authoritative,
-      updateProfile: async (_id: string, request: any) => { authoritative.payload = request.payload; },
-    } as any, readOnlyStore(), timezoneFetch({}, calls));
-    for (const timezone of ["Europe/Paris", ""]) {
-      await editor.save("cloud1", 7, {
-        timezone, proxy: "new-proxy.example:8080",
-        ...(engine === "chromium" ? { platformOs: "macos", resolution: "1920x1080" } : {}),
-      });
-      const view = await editor.get("cloud1");
-      expect(view.timezone).toBe(timezone);
-      if (engine === "chromium") expect(view.platformOs).toBe("macos");
-      else {
-        const { timezone: _timezone, ...config } = expected.firefox!.config;
-        expect((authoritative.payload as PortableProfileV2).profile.firefox.config).toEqual({
-          ...config, ...(timezone ? { timezone } : {}),
-        });
-      }
-      expect(authoritative.payload.profile.locale).toBe("fr-CA");
-      expect(authoritative.payload.session).toEqual(session);
-      expect(authoritative.payload.profile.fingerprintSeed).toBe(1234);
-    }
-    expect(calls).toEqual([]);
+test("Cloud Chromium fingerprint edits round-trip timezone and OS without changing the session", async () => {
+  const authoritative = { ...response(), payload: payload() as any };
+  const session = structuredClone(authoritative.payload.session);
+  const calls: string[][] = [];
+  authoritative.payload.profile.locale = "fr-CA";
+  const editor = new CloudProfileEditor({
+    getProfile: async () => authoritative,
+    updateProfile: async (_id: string, request: any) => { authoritative.payload = request.payload; },
+  } as any, readOnlyStore(), timezoneFetch({}, calls));
+  for (const timezone of ["Europe/Paris", ""]) {
+    await editor.save("cloud1", 7, { timezone, proxy: "new-proxy.example:8080", platformOs: "macos", resolution: "1920x1080" });
+    const view = await editor.get("cloud1");
+    expect(view.engine).toBe("chromium");
+    expect(view.timezone).toBe(timezone);
+    expect(view.platformOs).toBe("macos");
+    expect(authoritative.payload.profile.locale).toBe("fr-CA");
+    expect(authoritative.payload.session).toEqual(session);
+    expect(authoritative.payload.profile.fingerprintSeed).toBe(1234);
   }
+  expect(calls).toEqual([]);
 });
 
 test("a typed Cloud timezone and CPU count travel to every device and survive a proxy change", async () => {
@@ -141,20 +111,8 @@ test("the Cloud blockMedia switch travels in the payload and clears when turned 
   await expect(editor.save("cloud1", 7, { blockMedia: "yes" })).rejects.toThrow("blockMedia");
 });
 
-test("Firefox Cloud edits set a new proxy's timezone in the saved config", async () => {
-  const authoritative = { ...response(), payload: firefoxPayload() };
-  let updated: any;
-  const editor = new CloudProfileEditor({
-    getProfile: async () => authoritative,
-    updateProfile: async (_id: string, request: unknown) => { updated = request; },
-  } as any, readOnlyStore(), timezoneFetch({ "new-proxy.example": "Europe/Paris" }));
-  await editor.save("cloud1", 7, { proxy: "new-proxy.example:8080" });
-  expect(updated.payload.profile.timezone).toBe("Europe/Paris");
-  expect(updated.payload.profile.firefox.config.timezone).toBe("Europe/Paris");
-});
-
 test("Cloud proxy edits set the language from the proxy country", async () => {
-  const authoritative = { ...response(), payload: firefoxPayload() };
+  const authoritative = { ...response(), payload: payload() as any };
   authoritative.payload.profile.locale = localeForTimezone(authoritative.payload.profile.timezone);
   let updated: any;
   const editor = new CloudProfileEditor({
@@ -169,54 +127,6 @@ test("Cloud proxy edits set the language from the proxy country", async () => {
   authoritative.payload.profile.locale = "en-US";
   await editor.save("cloud1", 7, { locale: "de-DE", proxy: "new-proxy.example:8081" });
   expect(updated.payload.profile).toMatchObject({ locale: "de-DE", localeManual: true });
-});
-
-test("Firefox Cloud edits keep saved identity and session when the timezone lookup fails", async () => {
-  const authoritative = { ...response(), payload: firefoxPayload() };
-  let updated: any;
-  const calls: string[][] = [];
-  const editor = new CloudProfileEditor({
-    getProfile: async () => authoritative,
-    updateProfile: async (_id: string, request: unknown) => { updated = request; },
-  } as any, readOnlyStore(), timezoneFetch({}, calls));
-  expect((await editor.get("cloud1")).engine).toBe("firefox");
-  await editor.save("cloud1", 7, { name: "Renamed", proxy: "new-proxy.example:8080" });
-  expect(calls.length).toBeGreaterThan(0);
-  expect(updated.payload.schemaVersion).toBe(2);
-  expect(updated.payload.profile.engine).toBe("firefox");
-  expect(updated.payload.profile.firefox).toEqual(completeProfileFingerprint(decodePortableProfile(authoritative.payload).profile).firefox);
-  expect(updated.payload.profile.timezone).toBe("Etc/UTC");
-  expect(updated.payload.session).toEqual(authoritative.payload.session);
-});
-
-test("a Firefox Cloud screen edit saves the screen with its usable area and a window inside it", async () => {
-  const authoritative = { ...response(), payload: firefoxPayload() };
-  let updated: any;
-  const editor = new CloudProfileEditor({
-    getProfile: async () => authoritative,
-    updateProfile: async (_id: string, request: unknown) => { updated = request; },
-  } as any, readOnlyStore());
-  await editor.save("cloud1", 7, { resolution: "1536x864" });
-  expect([updated.payload.profile.screenWidth, updated.payload.profile.screenHeight]).toEqual([1536, 864]);
-  const window = launchWindow(updated.payload.profile, "windows");
-  expect(updated.payload.profile.firefox.config).toMatchObject({
-    "screen.width": 1536, "screen.height": 864, "screen.availWidth": 1536, "screen.availHeight": 816,
-    "window.outerWidth": window.width, "window.outerHeight": window.height,
-  });
-  expect(updated.payload.session).toEqual(authoritative.payload.session);
-});
-
-test("Firefox Cloud edits reject conversion and unsupported identity edits before moving", async () => {
-  for (const set of [{ engine: "chromium" }, { platformOs: "macos" }]) {
-    const writes: string[] = [];
-    const editor = new CloudProfileEditor({
-      getProfile: async () => ({ ...response(), payload: firefoxPayload() }),
-      moveProfile: async () => { writes.push("move"); },
-      updateProfile: async () => { writes.push("update"); },
-    } as any, readOnlyStore());
-    await expect(editor.save("cloud1", 7, { group: "group-2", ...set })).rejects.toMatchObject({ status: 400 });
-    expect(writes).toEqual([]);
-  }
 });
 
 function response(version = 7, activeOpens: unknown[] = []) {

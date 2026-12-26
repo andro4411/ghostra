@@ -911,7 +911,7 @@ const FINGERPRINT_EDIT_WARNING = `These settings work together. Changing them ca
 
 Save fingerprint changes?`;
 
-const CLOAKBROWSER_NOTE = "CloakBrowser profiles on one computer can be linked to each other. Use AliasMode Chromium or AliasMode Firefox for separate identities.";
+const CLOAKBROWSER_NOTE = "Every profile uses Chromium. Profiles keep their own cookies, proxy, session, and fingerprint.";
 
 /** "Client/Platform" on two lines: the parent path above, the last part below. Each line gets the full
     column width, so a long folder name never hides which client folder the profile is in. */
@@ -6392,31 +6392,10 @@ function App() {
                   <PlatformPicker value={form.platform} onChange={(v) => setF("platform", v)} />
                 </label>
               </div>
-              <div className="browser-options" role="radiogroup" aria-label={t("Browser")}>
-                {([
-                  {
-                    engine: "chromium", label: "Chrome",
-                    path: ENGINE_MARKS.chromium,
-                  },
-                  {
-                    engine: "firefox", label: "Firefox",
-                    path: ENGINE_MARKS.firefox,
-                  },
-                ] as const).map(({ engine, label, path }) => {
-                  // The help text names the engine that this computer and this form create.
-                  const runtime = browserLabel(engine, appMode?.legacyRemote ? "" : appMode?.chromiumRuntime ?? form.chromiumRuntime);
-                  return (
-                  <div className="browser-option" key={engine}>
-                    <label className="browser-card">
-                      <input type="radio" name="browser-engine" value={engine} checked={form.engine === engine} onChange={() => setF("engine", engine)} />
-                      <svg className="browser-logo" viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg>
-                      <span>{label}</span>
-                    </label>
-                    <button type="button" className="browser-info tip" data-tip={runtime} aria-label={`${label}: ${runtime}`}><Icon name="help" className="sm" /></button>
-                  </div>
-                  );
-                })}
-              </div>
+              <label className="fld">
+                <span>{t("Browser")}</span>
+                <input value={t("Chromium")} readOnly tabIndex={-1} className="ro" />
+              </label>
               {form.engine === "chromium" && !appMode?.legacyRemote && !appMode?.chromiumRuntime && (
                 <label className="fld">
                   <span>{t("Chrome version")}</span>
@@ -7129,10 +7108,7 @@ function App() {
               <div className="fld-row">
                 <label className="fld grow">
                   <span>{t("Browser")}</span>
-                  <select value={batchProxyEngine} disabled={batchProxyBusy} onChange={(event) => setBatchProxyEngine(event.target.value as "chromium" | "firefox")}>
-                    <option value="chromium">{t("Chrome")}</option>
-                    <option value="firefox">{t("Firefox")}</option>
-                  </select>
+                  <input value={t("Chromium")} readOnly tabIndex={-1} className="ro" />
                 </label>
                 <label className="fld grow">
                   <span>{t("Default proxy type")} <span className="muted">{t("(when omitted)")}</span></span>

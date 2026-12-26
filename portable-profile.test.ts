@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { decodePortableProfile, encodePortableProfile } from "./portable-profile.ts";
-import type { Profile } from "./types.ts";
 
 function profile(): Profile {
   return {
@@ -27,21 +26,6 @@ function profile(): Profile {
   };
 }
 
-function firefoxProfile(): Profile {
-  return {
-    ...profile(),
-    engine: "firefox",
-    firefox: {
-      version: 1,
-      runtimeVersion: "156.0.1-beta.36",
-      config: {
-        "navigator.userAgent": "Mozilla/5.0 Firefox/156.0",
-        "navigator.platform": "Win32",
-        nested: { value: true },
-      },
-    },
-  };
-}
 
 test("portable profile codec round-trips profile secrets and normalized session state", () => {
   const source = profile();
@@ -79,35 +63,45 @@ test("portable profile codec round-trips profile secrets and normalized session 
   expect(JSON.parse(decoded.sessionBundle)).toEqual(encoded.session);
 });
 
-test("portable Firefox profiles use V2 and preserve the fixed Camoufox config", () => {
-  const source = firefoxProfile();
-  const encoded = encodePortableProfile(source);
-
-  expect(encoded).toMatchObject({
+test("legacy portable Firefox V2 profiles decode as Chromium and retain session data", () => {
+  const source = profile();
+  const legacy = {
     schemaVersion: 2,
     profile: {
+      ...source,
       engine: "firefox",
-      firefox: source.firefox,
+      firefox: {
+        version: 1,
+        runtimeVersion: "159.0",
+        config: { "navigator.userAgent": "Mozilla/5.0 Firefox/159.0", timezone: "Europe/London" },
+      },
     },
-  });
-  const decoded = decodePortableProfile(encoded);
+    session: {
+      cookies: [{ name: "auth", value: "session-secret" }],
+      tabs: ["https://example.com"],
+    },
+  };
+  const decoded = decodePortableProfile(legacy as any);
   expect(decoded.profile).toMatchObject({
-    engine: "firefox",
-    firefox: source.firefox,
+    id: source.id, engine: "chromium", password: source.password, proxy: source.proxy,
+    cookies: source.cookies, tags: source.tags,
   });
-  expect(decoded.profile.firefox).not.toBe(source.firefox);
-  expect(decoded.profile.fpObserved).toBeUndefined();
+  expect(decoded.profile).not.toHaveProperty("firefox");
+  expect(decoded.profile.ua).not.toContain("Firefox/");
+  expect(JSON.parse(decoded.sessionBundle)).toEqual(legacy.session);
 });
 
-test("portable profile codec rejects Firefox engine and config mismatches", () => {
-  const encoded = encodePortableProfile(firefoxProfile());
+test("portable profile codec rejects invalid legacy Firefox payloads and Firefox config writes", () => {
+  const source = profile();
   expect(() => decodePortableProfile({
-    ...encoded,
-    profile: { ...encoded.profile, engine: "chromium" },
+    schemaVersion: 2,
+    profile: { ...source, engine: "firefox" },
+    session: { cookies: [] },
   } as any)).toThrow("unsupported portable profile payload");
-  expect(() => encodePortableProfile({ ...profile(), firefox: firefoxProfile().firefox } as Profile)).toThrow(
-    "Chromium profiles cannot include a Firefox config",
-  );
+  expect(() => encodePortableProfile({
+    ...source,
+    firefox: { version: 1, runtimeVersion: "159.0", config: {} },
+  } as any)).toThrow("Firefox profile configuration is no longer supported");
 });
 
 test("portable profile codec omits an unknown legacy platform from the wire payload", () => {
@@ -230,7 +224,6 @@ test("only the New identity upload carries the token, and decode keeps it out of
   const bundleWithToken = JSON.stringify({ cookies: [], newIdentity: token });
   expect("newIdentity" in encodePortableProfile(profile(), bundleWithToken).session).toBe(false);
   expect("newIdentity" in encodePortableProfile(profile()).session).toBe(false);
-  expect("newIdentity" in encodePortableProfile(firefoxProfile(), bundleWithToken).session).toBe(false);
 
   // A payload without the token (an older client's upload) carries none.
   expect(decodePortableProfile(encodePortableProfile(profile())).newIdentity).toBeUndefined();

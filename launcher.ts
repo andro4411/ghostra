@@ -274,7 +274,7 @@ const PREFLIGHT_GUIDANCE = {
   firefox_configuration: "The saved Firefox configuration is missing or incompatible with this runtime. Use a matching AliasMode runtime and profile export.",
   firefox_host: "Firefox requires macOS, Linux x64, or Windows x64.",
   firefox_arguments: "Firefox profiles cannot use Chromium launch arguments.",
-  firefox_fonts_download: "The fonts for this profile's operating system could not be downloaded. Check your internet connection, then open the profile again.",
+  chromium_fonts_download: "The fonts for this profile's operating system could not be downloaded. Check your internet connection, then open the profile again.",
   cloakbrowser_download: "CloakBrowser could not be downloaded. Check your internet connection, then open the profile again.",
   chromium155_host: "AliasMode Chromium requires Windows x64, macOS, or Linux x64.",
   chromium_sandbox: "This Linux computer blocks the Chrome sandbox. Run the AliasMode install command again. It asks for your password once to allow Chrome.",
@@ -1208,7 +1208,7 @@ export class Launcher {
       return fontsDir;
     } catch (error) {
       this.log(`${pack.os} font pack install failed: ${error instanceof Error ? error.message : String(error)}`);
-      throw new BrowserLaunchError("preflight", "firefox_fonts_download");
+      throw new BrowserLaunchError("preflight", "chromium_fonts_download");
     }
   }
 

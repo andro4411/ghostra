@@ -71,61 +71,53 @@ test("store rejects new Firefox profiles after the Chromium-only migration", () 
   store.close();
 });
 
-test("opening the store migrates legacy Firefox profiles to Chromium without dropping local data", () => {
+test("opening the store migrates a legacy browser profile to Chromium without dropping local data", () => {
   const dir = mkdtempSync(join(tmpdir(), "ghostra-chromium-migration-"));
   const path = join(dir, "profiles.sqlite");
-  const id = "legacy-firefox-profile";
+  const id = "legacy-browser-profile";
   const profileDir = join(dir, "profiles", id);
   try {
     mkdirSync(profileDir, { recursive: true });
-    writeFileSync(join(profileDir, "prefs.js"), "legacy Firefox profile data");
+    writeFileSync(join(profileDir, "prefs.js"), "legacy browser profile data");
     let store = new ProfileStore(path);
     const profile = {
       ...parseExport(SAMPLE).profiles[0]!,
-      id,
-      name: "legacy profile",
-      password: "account-password",
-      email: "mail@example.com",
-      emailPassword: "mail-password",
-      twofa: "TOTP-SECRET",
-      engine: "firefox" as const,
-      firefox: {
-        version: 1 as const,
-        runtimeVersion: "159.0-beta.43",
-        config: { "navigator.userAgent": "Mozilla/5.0 Firefox/159.0" },
-      },
+      id, name: "legacy profile", password: "account-password",
+      email: "mail@example.com", emailPassword: "mail-password", twofa: "TOTP-SECRET",
     };
     store.upsertProfile(profile);
     store.recordLaunch({
       profileId: id, pid: 123, debugPort: 4321, ws: "firefox://127.0.0.1:4321",
-      startedAt: 1, engine: "firefox",
-      userDataDir: profileDir,
+      startedAt: 1, engine: "firefox", userDataDir: profileDir,
     } as any);
     store.close();
 
+    const legacy = {
+      version: 1,
+      runtimeVersion: "159.0-beta.43",
+      config: { "navigator.userAgent": "Mozilla/5.0 Firefox/159.0" },
+    };
     const legacyDb = new Database(path);
-    legacyDb.query("UPDATE profiles SET session_json = ?, pending_cookies_json = ? WHERE id = ?")
-      .run(JSON.stringify({ cookies: profile.cookies, origins: [] }), JSON.stringify(profile.cookies), id);
+    legacyDb.query("UPDATE profiles SET engine = 'firefox', firefox_config_json = ?, session_json = ?, pending_cookies_json = ? WHERE id = ?")
+      .run(JSON.stringify(legacy), JSON.stringify({ cookies: profile.cookies, origins: [] }), JSON.stringify(profile.cookies), id);
     legacyDb.close();
 
     store = new ProfileStore(path);
-    expect(existsSync(`${path}.pre-chromium-migration.bak`)).toBe(true);
-    const backup = new Database(`${path}.pre-chromium-migration.bak`);
+    expect(existsSync(path + ".pre-chromium-migration.bak")).toBe(true);
+    const backup = new Database(path + ".pre-chromium-migration.bak");
     expect((backup.query("SELECT engine FROM profiles WHERE id = ?").get(id) as any).engine).toBe("firefox");
     backup.close();
     const migrated = store.getProfile(id)!;
-    expect(migrated.engine).toBe("chromium");
+    expect(migrated).toMatchObject({
+      id, engine: "chromium", password: "account-password",
+      email: "mail@example.com", emailPassword: "mail-password", twofa: "TOTP-SECRET",
+    });
     expect(migrated).not.toHaveProperty("firefox");
-    expect(migrated.id).toBe(id);
-    expect(migrated.password).toBe("account-password");
-    expect(migrated.email).toBe("mail@example.com");
-    expect(migrated.emailPassword).toBe("mail-password");
-    expect(migrated.twofa).toBe("TOTP-SECRET");
     expect(migrated.proxy).toEqual(profile.proxy);
     expect(migrated.cookies).toEqual(profile.cookies);
     expect(migrated.fingerprintSeed).toBe(profile.fingerprintSeed);
     expect(store.getLaunch(id)).toBeNull();
-    expect(readFileSync(join(profileDir, "prefs.js"), "utf8")).toBe("legacy Firefox profile data");
+    expect(readFileSync(join(profileDir, "prefs.js"), "utf8")).toBe("legacy browser profile data");
     const db = new Database(path);
     const row = db.query("SELECT engine, firefox_config_json, session_json, pending_cookies_json FROM profiles WHERE id = ?").get(id) as any;
     expect(row.engine).toBe("chromium");
@@ -137,30 +129,6 @@ test("opening the store migrates legacy Firefox profiles to Chromium without dro
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test("store persists Firefox launch ownership without exposing it through profile data", () => {
-  const store = memStore();
-  const owner = { port: 4321, token: "test-only-owner-token" };
-  store.recordLaunch({
-    profileId: "firefox1",
-    pid: 123,
-    debugPort: 4321,
-    ws: "firefox://127.0.0.1:4321/1",
-    startedAt: 1,
-    engine: "firefox",
-    firefoxOwner: owner,
-    ownerBinaryPath: "C:\\Camoufox\\camoufox.exe",
-  } as any);
-
-  const launch = store.getLaunch("firefox1") as any;
-  expect(launch).toMatchObject({
-    engine: "firefox",
-    firefoxOwner: owner,
-    ownerBinaryPath: "C:\\Camoufox\\camoufox.exe",
-  });
-  expect(store.getProfile("firefox1")).toBeNull();
-  store.close();
 });
 
 test("rename is exact, idempotent, durable, and preserves all profile metadata", () => {

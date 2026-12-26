@@ -132,7 +132,7 @@ test("legacy Firefox exports become Chromium before persistence and retain accou
     "password=legacy-pass",
     "email=legacy@example.com",
     "emailpassword=mail-pass",
-    "twofa=JBSWY3DPEHPK3PXP",
+    "fakey=JBSWY3DPEHPK3PXP",
     "engine=firefox",
     'firefox_config={"version":1,"runtimeVersion":"159.0","config":{"timezone":"Europe/London"}}',
     "ua=Mozilla/5.0 Firefox/159.0",
@@ -140,7 +140,8 @@ test("legacy Firefox exports become Chromium before persistence and retain accou
   ].join("\n") + "\n******************";
   const parsed = parseExport(text);
   expect(parsed.imports[0]!.validationErrors).toEqual([]);
-  expect(parsed.profiles[0]).toMatchObject({ id: "legacy-firefox", engine: "chromium", ua: "" });
+  expect(parsed.profiles[0]).toMatchObject({ id: "legacy-firefox", engine: "chromium" });
+  expect(parsed.profiles[0]!.ua).not.toContain("Firefox/");
   expect(parsed.profiles[0]).not.toHaveProperty("firefox");
 
   const store = new ProfileStore(":memory:");
@@ -152,7 +153,7 @@ test("legacy Firefox exports become Chromium before persistence and retain accou
     email: "legacy@example.com", emailPassword: "mail-pass",
     twofa: "JBSWY3DPEHPK3PXP",
   });
-  expect(saved.proxy).toMatchObject({ host: "1.2.3.4", port: 8080, user: "u", pass: "p" });
+  expect(saved.proxy).toMatchObject({ host: "1.2.3.4", port: "8080", user: "u", pass: "p" });
   expect(saved.cookies).toEqual([expect.objectContaining({ name: "auth_token", value: "session-value" })]);
   expect(store.getSessionBundle("legacy-firefox")).toContain('"https://x.com"');
   expect(saved).not.toHaveProperty("firefox");

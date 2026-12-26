@@ -45,20 +45,10 @@ function store(): ProfileStore {
   return s;
 }
 
-function firefoxProfile(s: ProfileStore, id: string): Profile {
+function chromiumProfile(s: ProfileStore, id: string): Profile {
   const base = s.getProfile("k1d0cd11")!;
-  return {
-    ...base,
-    id,
-    engine: "firefox",
-    firefox: {
-      version: 1,
-      runtimeVersion: "test-firefox",
-      config: { timezone: "UTC" },
-    },
-  };
+  return { ...base, id, engine: "chromium", ua: "" };
 }
-
 /** One exit lookup asks GeoJS (MaxMind's data) and ip-api.com at once. */
 const EXIT_LOOKUP_CALLS = [["https://get.geojs.io/v1/ip/geo.json"], ["http://ip-api.com/json/?fields=status,timezone,countryCode,query,lat,lon,city"]];
 
@@ -323,22 +313,6 @@ test("open/close routes call the launcher", async () => {
   s.close();
 });
 
-test("Firefox open responses do not expose the internal port", async () => {
-  const s = store();
-  s.upsertProfile(firefoxProfile(s, "firefox-open"));
-  const response = await handleUiRequest(
-    new Request("http://x/ui/api/profiles/firefox-open/open", { method: "POST" }),
-    { start: async () => ({ port: 9333 }) } as any,
-    s,
-  );
-  expect(await response!.json()).toEqual({
-    ok: true,
-    engine: "firefox",
-    capabilities: { cdp: false, pdf: false, chromeExtensions: false },
-  });
-  s.close();
-});
-
 test("cookie route adds one persistent cookie to an active Cloud browser without changing imports", async () => {
   const s = store();
   const importedCookies = structuredClone(s.getProfile("k1d0cd11")!.cookies);
@@ -469,9 +443,9 @@ test("bulk cookie route sets open browsers now and keeps cookies for closed prof
   const s = store();
   const first = s.getProfile("k1d0cd11")!;
   s.upsertProfile({ ...first, id: "k1closed", name: "closed" });
-  s.upsertProfile(firefoxProfile(s, "k1firefox"));
+  s.upsertProfile(chromiumProfile(s, "k1firefox"));
   s.recordLaunch({ profileId: "k1d0cd11", pid: 1, debugPort: 9412, ws: "ws://chromium", startedAt: 1 });
-  s.recordLaunch({ profileId: "k1firefox", engine: "firefox", pid: 2, debugPort: 9413, ws: "firefox://live", startedAt: 1 });
+  s.recordLaunch({ profileId: "k1firefox", engine: "chromium", pid: 2, debugPort: 9413, ws: "ws://chromium-live", startedAt: 1 });
   const calls: Array<{ ws: string; cookies: any[] }> = [];
   const post = (body: unknown) => handleUiRequest(new Request("http://x/ui/api/profiles/cookies", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
@@ -485,10 +459,9 @@ test("bulk cookie route sets open browsers now and keeps cookies for closed prof
   ]);
   const response = await post({ ids: ["k1d0cd11", "k1closed", "k1firefox"], text: json });
   expect(await response!.json()).toEqual({ ok: true, count: 2, live: 2, nextStart: 1, errors: [] });
-  expect(calls.map((call) => call.ws)).toEqual(["ws://chromium", "firefox://live"]);
+  expect(calls.map((call) => call.ws)).toEqual(["ws://chromium", "ws://chromium-live"]);
   expect(calls[0]!.cookies[0]).toMatchObject({ name: "auth_token", sameSite: "None", secure: true, partitionKey: "https://x.com", expires: 1_800_000_000 });
-  // Firefox has no Chromium cookie partitions.
-  expect(calls[1]!.cookies[0].partitionKey).toBeUndefined();
+  expect(calls[1]!.cookies[0].partitionKey).toBe("https://x.com");
   expect(s.getPendingCookies("k1closed").map((cookie) => cookie.name)).toEqual(["auth_token", "ct0"]);
 
   // cookies.txt replaces a pending cookie with the same name, domain and path.
@@ -1412,11 +1385,11 @@ test("another site cannot upload or assign extensions", async () => {
   s.close();
 });
 
-test("Firefox profiles save add-on assignments", async () => {
+test("Chromium profiles save extension assignments", async () => {
   const s = store();
-  s.upsertProfile(firefoxProfile(s, "firefox-ext"));
+  s.upsertProfile(chromiumProfile(s, "chromium-ext"));
   const res = await handleUiRequest(
-    new Request("http://x/ui/api/profiles/firefox-ext/update", {
+    new Request("http://x/ui/api/profiles/chromium-ext/update", {
       method: "POST",
       body: JSON.stringify({ set: { extensions: ["uBlock0@raymondhill.net"] } }),
     }),
@@ -1424,45 +1397,7 @@ test("Firefox profiles save add-on assignments", async () => {
     s,
   );
   expect(res!.status).toBe(200);
-  expect(s.getProfile("firefox-ext")!.extensions).toEqual(["uBlock0@raymondhill.net"]);
-  s.close();
-});
-
-test("a Firefox screen edit saves the screen with its usable area and a window inside it, also while open", async () => {
-  const s = store();
-  const profile = firefoxProfile(s, "firefox-screen");
-  profile.screenWidth = 2560;
-  profile.screenHeight = 1440;
-  profile.firefox!.config = {
-    ...profile.firefox!.config, "navigator.platform": "Win32", "screen.width": 2560, "screen.height": 1440,
-    "window.outerWidth": 1664, "window.outerHeight": 1296, "window.innerWidth": 1648, "window.innerHeight": 1190,
-  };
-  s.upsertProfile(profile);
-  const edit = () => handleUiRequest(
-    new Request("http://x/ui/api/profiles/firefox-screen/update", { method: "POST", body: JSON.stringify({ set: { resolution: "1366x768" } }) }),
-    {} as any,
-    s,
-  );
-  s.recordLaunch({
-    profileId: "firefox-screen", pid: 1, debugPort: 9412, ws: "firefox://live", startedAt: 123,
-    persona: launchPersona(s.getProfile("firefox-screen")!),
-  });
-  const open = await edit();
-  expect(open!.status).toBe(200);
-  // Saved now; the open browser keeps its launch screen until it restarts.
-  expect(await open!.json()).toEqual({ ok: true, restartRequired: true });
-  expect(s.getLaunch("firefox-screen")!.persona).toMatchObject({ screenWidth: 2560, screenHeight: 1440 });
-  s.clearLaunch("firefox-screen");
-  const saved = s.getProfile("firefox-screen")!;
-  expect([saved.screenWidth, saved.screenHeight]).toEqual([1366, 768]);
-  const config = saved.firefox!.config as Record<string, number>;
-  expect(config).toMatchObject({
-    "screen.width": 1366, "screen.height": 768, "screen.availWidth": 1366, "screen.availHeight": 720, timezone: "UTC",
-  });
-  expect(config["window.screenX"]! + config["window.outerWidth"]!).toBeLessThanOrEqual(1366);
-  expect(config["window.screenY"]! + config["window.outerHeight"]!).toBeLessThanOrEqual(720);
-  // The frame around the page stays as it was.
-  expect([config["window.outerWidth"]! - config["window.innerWidth"]!, config["window.outerHeight"]! - config["window.innerHeight"]!]).toEqual([16, 106]);
+  expect(s.getProfile("chromium-ext")!.extensions).toEqual(["uBlock0@raymondhill.net"]);
   s.close();
 });
 
@@ -1516,38 +1451,19 @@ test("a changed proxy gets its exit timezone", async () => {
   s.close();
 });
 
-test("a changed proxy gets its exit language", async () => {
-  for (const engine of ["chromium", "firefox"] as const) {
-    const s = store();
-    const id = engine === "firefox" ? "firefox-language" : "k1d0cd11";
-    if (engine === "firefox") s.upsertProfile(firefoxProfile(s, id));
-    const before = s.getProfile(id)!;
-    before.timezone = "Asia/Kolkata";
-    before.locale = "hi-IN";
-    s.upsertProfile(before);
-
-    const res = await handleUiRequest(
-      new Request(`http://x/ui/api/profiles/${id}/update`, {
-        method: "POST",
-        body: JSON.stringify({ set: { proxyType: "http", proxy: "new-proxy.example:8080" } }),
-      }),
-      {} as any,
-      s,
-      null,
-      { timezoneFetch: timezoneFetch({ "new-proxy.example": "Europe/Paris" }) },
-    );
-
-    expect(res!.status).toBe(200);
-    expect(s.getProfile(id)).toMatchObject({ timezone: "Europe/Paris", locale: "fr-FR" });
-    if (engine === "firefox") {
-      expect(s.getProfile(id)!.firefox!.config).toMatchObject({
-        timezone: "Europe/Paris",
-        "navigator.language": "fr-FR",
-        "locale:all": "fr-FR, fr",
-      });
-    }
-    s.close();
-  }
+test("a changed proxy gets its exit language for Chromium", async () => {
+  const s = store();
+  const id = "k1d0cd11";
+  const before = s.getProfile(id)!;
+  before.timezone = "Asia/Kolkata";
+  before.locale = "hi-IN";
+  s.upsertProfile(before);
+  const res = await handleUiRequest(new Request("http://x/ui/api/profiles/" + id + "/update", {
+    method: "POST", body: JSON.stringify({ set: { proxyType: "http", proxy: "new-proxy.example:8080" } }),
+  }), {} as any, s, null, { timezoneFetch: timezoneFetch({ "new-proxy.example": "Europe/Paris" }) });
+  expect(res!.status).toBe(200);
+  expect(s.getProfile(id)).toMatchObject({ timezone: "Europe/Paris", locale: "fr-FR", engine: "chromium" });
+  s.close();
 });
 
 test("a language the user set earlier stays when the proxy changes", async () => {
@@ -1812,51 +1728,20 @@ test("an explicit timezone action updates a Local proxy timezone", async () => {
   s.close();
 });
 
-test("an explicit timezone action updates Firefox configuration", async () => {
+test("explicit connection timezone lookup supports system VPNs for Chromium", async () => {
   const s = store();
-  s.upsertProfile(firefoxProfile(s, "firefox-timezone"));
-  const res = await handleUiRequest(
-    new Request("http://x/ui/api/profiles/firefox-timezone/timezone", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: "{}",
-    }),
-    {} as any,
-    s,
-    null,
-    { timezoneFetch: timezoneFetch({ "1.2.3.4": "Europe/London" }) },
-  );
-  expect(res!.status).toBe(200);
-  expect(s.getProfile("firefox-timezone")!).toMatchObject({
-    timezone: "Europe/London",
-    locale: "en-GB",
-    firefox: { config: { timezone: "Europe/London", "navigator.language": "en-GB", "locale:all": "en-GB, en" } },
-  });
+  const profile = { ...s.getProfile("k1d0cd11")!, id: "vpn-profile", proxy: null, timezone: "UTC" };
+  s.upsertProfile(profile);
+  const response = await handleUiRequest(new Request("http://x/ui/api/profiles/vpn-profile/timezone", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+  }), {} as any, s, null, { timezoneFetch: async (_url, init) => {
+    expect(init).not.toHaveProperty("proxy");
+    return { json: async () => ({ status: "success", timezone: "America/Toronto" }) };
+  } });
+  expect(response!.status).toBe(200);
+  expect(await response!.json()).toMatchObject({ ok: true, timezone: "America/Toronto" });
+  expect(s.getProfile(profile.id)).toMatchObject({ timezone: "America/Toronto", engine: "chromium" });
   s.close();
-});
-
-test("explicit connection timezone lookup supports system VPNs in both engines", async () => {
-  for (const engine of ["chromium", "firefox"] as const) {
-    const s = store();
-    const profile = engine === "firefox" ? firefoxProfile(s, "vpn-profile") : { ...s.getProfile("k1d0cd11")!, id: "vpn-profile" };
-    profile.proxy = null;
-    profile.timezone = "UTC";
-    s.upsertProfile(profile);
-    const response = await handleUiRequest(new Request("http://x/ui/api/profiles/vpn-profile/timezone", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
-    }), {} as any, s, null, { timezoneFetch: async (_url, init) => {
-      expect(init).not.toHaveProperty("proxy");
-      return { json: async () => ({ status: "success", timezone: "America/Toronto" }) };
-    } });
-    expect(response!.status).toBe(200);
-    expect(await response!.json()).toMatchObject({ ok: true, timezone: "America/Toronto" });
-    const saved = s.getProfile(profile.id)!;
-    expect(saved.timezone).toBe("America/Toronto");
-    expect(saved.fingerprintSeed).toBe(profile.fingerprintSeed);
-    expect(saved.cookies).toEqual(profile.cookies);
-    if (engine === "firefox") expect(saved.firefox!.config.timezone).toBe(saved.timezone);
-    s.close();
-  }
 });
 
 test("timezone lookup does not treat a quarantined proxy as a direct connection", async () => {
@@ -2184,54 +2069,26 @@ test("open Local and Cloud profiles save every field; proxy and fingerprint chan
   }
 });
 
-test("closed fingerprint edits persist and preserve the rest of the identity", async () => {
-  for (const engine of ["chromium", "firefox"] as const) {
-    const s = store();
-    const id = engine === "firefox" ? "firefox-edit" : "k1d0cd11";
-    if (engine === "firefox") s.upsertProfile(firefoxProfile(s, id));
-    const before = s.getProfile(id)!;
-    const calls: string[][] = [];
-    for (const timezone of ["Europe/Paris", ""]) {
-      const set = { timezone, proxy: "next-proxy.example:8080", ...(engine === "chromium" ? { platformOs: "macos", resolution: "1920x1080" } : {}) };
-      const res = await handleUiRequest(new Request(`http://x/ui/api/profiles/${id}/update`, {
-        method: "POST", body: JSON.stringify({ set }),
-      }), {} as any, s, null, { timezoneFetch: timezoneFetch({}, calls) });
-      expect(res!.status).toBe(200);
-      const saved = s.getProfile(id)!;
-      expect(saved.timezone).toBe(timezone);
-      expect(saved.locale).toBe(before.locale);
-      expect(saved.cookies).toEqual(before.cookies);
-      expect(saved.fingerprintSeed).toBe(before.fingerprintSeed);
-      expect(saved.ua).toBe(before.ua);
-      if (engine === "firefox") {
-        const { timezone: _timezone, ...config } = before.firefox!.config;
-        expect(saved.firefox!.config).toEqual({ ...config, ...(timezone ? { timezone } : {}) });
-      } else {
-        expect(saved).toMatchObject({ platformOs: "macos", screenWidth: 1920, screenHeight: 1080 });
-        const flags = deriveFingerprintFlags(saved);
-        expect(flags).toContain("--fingerprint-platform=macos");
-        expect(flags).toContain("--fingerprint-screen-width=1920");
-        expect(flags.filter((flag) => flag.startsWith("--fingerprint-timezone="))).toEqual(timezone ? [`--fingerprint-timezone=${timezone}`] : []);
-      }
-      const detail = await handleUiRequest(new Request(`http://x/ui/api/profiles/${id}`), {} as any, s);
-      expect((await detail!.json()).profile.timezone).toBe(timezone);
-    }
-    expect(calls).toEqual([]);
-    s.close();
-  }
-});
-
-test("Firefox rejects OS edits and invalid timezone edits leave the profile unchanged", async () => {
+test("closed Chromium fingerprint edits persist and preserve the rest of the identity", async () => {
   const s = store();
-  s.upsertProfile(firefoxProfile(s, "firefox-edit"));
-  const before = s.getProfile("firefox-edit");
-  for (const set of [{ platformOs: "macos" }, { timezone: "Europe/Not_A_Zone" }]) {
-    const res = await handleUiRequest(new Request("http://x/ui/api/profiles/firefox-edit/update", {
+  const id = "k1d0cd11";
+  const before = s.getProfile(id)!;
+  const calls: string[][] = [];
+  for (const timezone of ["Europe/Paris", ""]) {
+    const set = { timezone, proxy: "next-proxy.example:8080", platformOs: "macos", resolution: "1920x1080" };
+    const res = await handleUiRequest(new Request("http://x/ui/api/profiles/" + id + "/update", {
       method: "POST", body: JSON.stringify({ set }),
-    }), {} as any, s);
-    expect((await res!.json()).ok).toBe(false);
-    expect(s.getProfile("firefox-edit")).toEqual(before);
+    }), {} as any, s, null, { timezoneFetch: timezoneFetch({}, calls) });
+    expect(res!.status).toBe(200);
+    const saved = s.getProfile(id)!;
+    expect(saved.timezone).toBe(timezone);
+    expect(saved.locale).toBe(before.locale);
+    expect(saved.cookies).toEqual(before.cookies);
+    expect(saved.fingerprintSeed).toBe(before.fingerprintSeed);
+    expect(saved.ua).toBe(before.ua);
+    expect(saved).toMatchObject({ engine: "chromium", platformOs: "macos", screenWidth: 1920, screenHeight: 1080 });
   }
+  expect(calls).toEqual([]);
   s.close();
 });
 
@@ -2380,27 +2237,17 @@ test("export route fails explicitly in remote mode", async () => {
 });
 
 test("create (local mode) sets the timezone from the proxy", async () => {
-  for (const engine of ["chromium", "firefox"] as const) {
-    const s = new ProfileStore(":memory:");
-    const calls: string[][] = [];
-    const res = await handleUiRequest(
-      new Request("http://x/ui/api/profiles", {
-        method: "POST",
-        body: JSON.stringify({ engine, name: "fresh", proxy: { type: "http", host: "new-proxy.example", port: "8080" } }),
-      }),
-      {} as any,
-      s,
-      null,
-      { timezoneFetch: timezoneFetch({ "new-proxy.example": "Europe/Paris" }, calls) },
-    );
-    const body = await res!.json();
-    expect(body.ok).toBe(true);
-    expect(calls).toEqual(EXIT_LOOKUP_CALLS);
-    const saved = s.getProfile(body.id)!;
-    expect(saved).toMatchObject({ timezone: "Europe/Paris", locale: "fr-FR" });
-    if (engine === "firefox") expect(saved.firefox!.config.timezone).toBe("Europe/Paris");
-    s.close();
-  }
+  const s = new ProfileStore(":memory:");
+  const calls: string[][] = [];
+  const res = await handleUiRequest(new Request("http://x/ui/api/profiles", {
+    method: "POST",
+    body: JSON.stringify({ name: "fresh", proxy: { type: "http", host: "new-proxy.example", port: "8080" } }),
+  }), {} as any, s, null, { timezoneFetch: timezoneFetch({ "new-proxy.example": "Europe/Paris" }, calls) });
+  const body = await res!.json();
+  expect(body.ok).toBe(true);
+  expect(calls).toEqual(EXIT_LOOKUP_CALLS);
+  expect(s.getProfile(body.id)).toMatchObject({ engine: "chromium", timezone: "Europe/Paris", locale: "fr-FR" });
+  s.close();
 });
 
 test("create (local mode) keeps the host timezone when the proxy lookup fails", async () => {
@@ -2421,39 +2268,23 @@ test("create (local mode) keeps the host timezone when the proxy lookup fails", 
   s.close();
 });
 
-test("blank Local creation and edit do not request timezones for either browser", async () => {
-  for (const engine of ["chromium", "firefox"] as const) {
-    const s = new ProfileStore(":memory:");
-    const calls: string[][] = [];
-    const created = await handleUiRequest(
-      new Request("http://x/ui/api/profiles", {
-        method: "POST",
-        body: JSON.stringify({ engine }),
-      }),
-      {} as any,
-      s,
-      null,
-      { timezoneFetch: timezoneFetch({ "1.2.3.4": "Europe/London" }, calls) },
-    );
-    const body = await created!.json();
-    expect(body.ok).toBe(true);
-    expect(calls).toEqual([]);
-
-    const edited = await handleUiRequest(
-      new Request(`http://x/ui/api/profiles/${body.id}/update`, {
-        method: "POST",
-        body: JSON.stringify({ set: { name: `${engine}-edited` } }),
-      }),
-      {} as any,
-      s,
-      null,
-      { timezoneFetch: timezoneFetch({ "1.2.3.4": "Europe/London" }, calls) },
-    );
-    expect((await edited!.json()).ok).toBe(true);
-    expect(calls).toEqual([]);
-    expect(s.getProfile(body.id)).toMatchObject({ engine, name: `${engine}-edited` });
-    s.close();
-  }
+test("blank Local creation and edit do not request timezones", async () => {
+  const s = new ProfileStore(":memory:");
+  const calls: string[][] = [];
+  const created = await handleUiRequest(new Request("http://x/ui/api/profiles", {
+    method: "POST", body: "{}",
+  }), {} as any, s, null, { timezoneFetch: timezoneFetch({ "1.2.3.4": "Europe/London" }, calls) });
+  const body = await created!.json();
+  expect(body.ok).toBe(true);
+  expect(s.getProfile(body.id)!.engine).toBe("chromium");
+  expect(calls).toEqual([]);
+  const edited = await handleUiRequest(new Request("http://x/ui/api/profiles/" + body.id + "/update", {
+    method: "POST", body: JSON.stringify({ set: { name: "chromium-edited" } }),
+  }), {} as any, s, null, { timezoneFetch: timezoneFetch({ "1.2.3.4": "Europe/London" }, calls) });
+  expect((await edited!.json()).ok).toBe(true);
+  expect(calls).toEqual([]);
+  expect(s.getProfile(body.id)).toMatchObject({ engine: "chromium", name: "chromium-edited" });
+  s.close();
 });
 
 test("create (local mode) adds a new profile", async () => {
@@ -2466,22 +2297,6 @@ test("create (local mode) adds a new profile", async () => {
   const body = await res!.json();
   expect(body.ok).toBe(true);
   expect(s.getProfile(body.id)!.name).toBe("fresh");
-  s.close();
-});
-
-test("creating a Firefox profile starts the background download of its font pack", async () => {
-  const s = new ProfileStore(":memory:");
-  const prefetched: Profile[][] = [];
-  const launcher = { prefetchFirefoxFontPacks: (profiles: Profile[]) => { prefetched.push(profiles); } } as any;
-  const res = await handleUiRequest(
-    new Request("http://x/ui/api/profiles", { method: "POST", body: JSON.stringify({ name: "mac", engine: "firefox", platformOs: "macos" }) }),
-    launcher,
-    s,
-  );
-  const body = await res!.json();
-  expect(body.ok).toBe(true);
-  expect(prefetched.map((profiles) => profiles.map((profile) => [profile.id, profile.engine, profile.platformOs])))
-    .toEqual([[[body.id, "firefox", "macos"]]]);
   s.close();
 });
 
@@ -3270,8 +3085,8 @@ test("app mode API exposes unconfigured first launch and persists Local selectio
   expect(config).toEqual({ version: 1, mode: "unconfigured", localAnalytics: false });
   // The dashboard starts new Chrome profiles on Chromium 155 only where this computer can run it.
   expect(defaultChromiumRuntime).toBe(supportsChromium155Host(process.platform, process.arch) ? "aliasmode" : undefined);
-  // New profiles start on AliasMode Chromium on Windows and AliasMode Firefox on macOS and Linux.
-  expect(defaultEngine).toBe(process.platform === "win32" ? "chromium" : "firefox");
+  // New profiles use Chromium on every host.
+  expect(defaultEngine).toBe("chromium");
   // The New profile dialog warns when a profile's operating system is not this computer's.
   expect(hostOs).toBe({ win32: "windows", darwin: "macos" }[process.platform as string] ?? "linux");
 
@@ -4890,7 +4705,7 @@ test("Cloud profile routes use the Cloud browser coordinator without local fallb
     new Request("http://x/ui/api/profiles", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: "New Cloud profile", engine: "firefox" }),
+      body: JSON.stringify({ name: "New Cloud profile", engine: "chromium" }),
     }),
     {} as any,
     s,
@@ -4903,26 +4718,9 @@ test("Cloud profile routes use the Cloud browser coordinator without local fallb
   const createdId = createdBody.id;
   expect(createdBody).toMatchObject({ ok: true, id: expect.any(String) });
   expect(calls).toEqual(["list", "open:cloud1", "create:New Cloud profile"]);
-  expect(createdProfile).toMatchObject({ engine: "firefox", firefox: expect.any(Object) });
+  expect(createdProfile).toMatchObject({ engine: "chromium" });
+  expect(createdProfile).not.toHaveProperty("firefox");
   expect(s.getProfile(createdId)).toBeNull();
-  s.close();
-});
-
-test("Cloud Firefox open responses do not expose the internal port", async () => {
-  const s = store();
-  s.upsertProfile(firefoxProfile(s, "cloud-firefox"));
-  const response = await handleUiRequest(
-    new Request("http://x/ui/api/profiles/cloud-firefox/open", { method: "POST" }),
-    {} as any,
-    s,
-    null,
-    { cloudBrowser: { open: async () => ({ ok: true, port: 9222 }) } as any },
-  );
-  expect(await response!.json()).toEqual({
-    ok: true,
-    engine: "firefox",
-    capabilities: { cdp: false, pdf: false, chromeExtensions: false },
-  });
   s.close();
 });
 

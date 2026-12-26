@@ -6,7 +6,7 @@
  * and CloakBrowser derives a coherent, unique fingerprint + UA from that seed at
  * launch (forcing a separate UA would risk UA/UA-CH desync). The operator only
  * supplies name / folder / proxy / (optional) screen; the initial host timezone
- * is saved without a network lookup. Chromium receives a deterministic launch seed.
+ * is saved without a network lookup. Every new profile uses Chromium.
  */
 
 import type { Profile, ProfileEngine, ProxySpec } from "./types.ts";
@@ -96,8 +96,8 @@ export function defaultScreen(floor: { width: number; height: number } | null, r
   return { width, height };
 }
 
-/** New profiles always use Chromium on every supported host. */
-export function defaultProfileEngine(_platform: NodeJS.Platform = process.platform): ProfileEngine {
+/** Chromium is the only engine offered for newly created profiles on every host. */
+export function defaultProfileEngine(_platform: NodeJS.Platform = process.platform): "chromium" {
   return "chromium";
 }
 
@@ -127,23 +127,27 @@ export function buildNewProfile(
 
   const proxy: ProxySpec | null = normalizeProxySpec(input.proxy);
 
-  const engine = input.engine ?? "chromium";
-  if (engine !== "chromium") throw new Error("only Chromium profiles are supported");
+  if (input.engine !== undefined && input.engine !== "chromium") {
+    throw new Error("only Chromium profiles are supported");
+  }
+  const engine = "chromium" as const;
   const chromiumRuntime = input.chromiumRuntime
-    ? normalizeChromiumRuntime(input.chromiumRuntime, "chromium")
+    ? normalizeChromiumRuntime(input.chromiumRuntime, engine)
     : defaultChromiumRuntime();
   const screen = (input.screen || "").trim();
-  const display = hostScreenFloor("chromium", chromiumRuntime);
+  const display = hostScreenFloor(engine, chromiumRuntime);
   const selected = screen ? parseStrictResolution(screen) : defaultScreen(display);
   const platformOs = parsePlatformOs(input.platformOs) ?? hostPlatformOs();
-  const identity = chromiumRuntime ? newChromiumIdentity(newProfileGpuIdentity(platformOs, hostPlatformOs(), gpuVendor)) : undefined;
+  const identity = chromiumRuntime
+    ? newChromiumIdentity(newProfileGpuIdentity(platformOs, hostPlatformOs(), gpuVendor))
+    : undefined;
 
   return completeProfileFingerprint({
     id,
     engine,
     ...(chromiumRuntime ? { chromiumRuntime } : {}),
     ...(identity ? { identity } : {}),
-    ...(engine === "chromium" && !chromiumRuntime ? { hardware: generateProfileHardware(seed) } : {}),
+    ...(!chromiumRuntime ? { hardware: generateProfileHardware(seed) } : {}),
     accId: "",
     name: (input.name || "").trim() || id, // AdsPower auto-names blank profiles after the id
     group: (input.group || "").trim(),
@@ -201,6 +205,7 @@ export function freshIdentity(
     engine: "chromium",
     // The old identity's language, never this computer's.
     locale: completeProfileFingerprint(profile).locale,
+    ua: profile.ua.includes("Firefox/") ? "" : profile.ua,
     // Without stored hardware, the engine draws it from the seed.
     ...(hardware && fresh.hardware ? { hardware: fresh.hardware } : {}),
     ...(fresh.identity ? { identity: fresh.identity } : {}),
@@ -219,16 +224,23 @@ export function freshIdentity(
  * timezone. Chrome extensions need Chromium.
  */
 export function withDefaultBrowser(profile: Profile, gpuVendor = newProfileGpuVendor()): Profile {
+  const {
+    firefox: _legacyFirefoxConfig,
+    engine: _legacyEngine,
+    ...compatible
+  } = profile;
   const chromiumRuntime = defaultChromiumRuntime();
+  const platformOs = parsePlatformOs(profile.platformOs) ?? hostPlatformOs();
   const gpu = chromiumRuntime
-    ? newProfileGpuIdentity(parsePlatformOs(profile.platformOs) ?? platformFromUA(profile.ua) ?? hostPlatformOs(), hostPlatformOs(), gpuVendor)
+    ? newProfileGpuIdentity(platformOs, hostPlatformOs(), gpuVendor)
     : undefined;
   const identity = chromiumRuntime ? newChromiumIdentity(gpu) : undefined;
-  const { firefox: _legacyFirefoxConfig, ...localProfile } = profile;
   return completeProfileFingerprint({
-    ...localProfile,
+    ...compatible,
     engine: "chromium",
     ...(chromiumRuntime ? { chromiumRuntime } : {}),
     ...(identity ? { identity } : {}),
+    ua: profile.ua.includes("Firefox/") ? "" : profile.ua,
+    platformOs,
   });
 }

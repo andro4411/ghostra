@@ -19,7 +19,6 @@ function wire(method: string, params: Record<string, unknown> = {}, id = 1): str
 
 function harness(options: {
   active?: boolean;
-  firefox?: boolean;
   stopResult?: boolean;
   temporary?: boolean;
 } = {}) {
@@ -32,10 +31,6 @@ function harness(options: {
         ws: "ws://127.0.0.1:9333/devtools/browser/test",
         startedAt: 1,
         headless: true,
-        ...(options.firefox ? {
-          engine: "firefox" as const,
-          firefoxOwner: { endpoint: "http://127.0.0.1:9444/", token: "private-token", pid: 12, browserPid: 13, generation: "generation" },
-        } : {}),
       }
     : null;
   let profileExists = true;
@@ -204,68 +199,6 @@ test("disconnect leaves a running browser alone when its status check missed and
   expect(response.result).toMatchObject({ alreadyOpen: true, ownedByConnection: false });
   await session.disconnect();
   expect(h.events).toEqual(["reattach"]);
-});
-
-test("Firefox browser status and open keep the owner transport private", async () => {
-  const h = harness({ active: true, firefox: true });
-  const session = new AgentControlSession({
-    ...h.deps,
-    firefoxCall: async () => ({ tools: [] }),
-  });
-
-  const status = await session.enqueue(wire("browser.status", { profileId: "profile1" }));
-  const opened = await session.enqueue(wire("browser.open", { profileId: "profile1" }));
-
-  for (const result of [status, opened]) {
-    const text = JSON.stringify(result);
-    expect(text).toContain('"engine":"firefox"');
-    expect(text).not.toContain("firefoxOwner");
-    expect(text).not.toContain("private-token");
-    expect(text).not.toContain("firefox://");
-    expect(text).not.toContain("debugPort");
-    expect(text).not.toContain('"port"');
-    expect(text).not.toContain('"ws"');
-  }
-  await session.disconnect();
-});
-
-test("Firefox MCP relays official schemas and calls through the authenticated manager", async () => {
-  const h = harness({ active: true, firefox: true });
-  const calls: Array<{ operation: string; payload: Record<string, unknown> }> = [];
-  const session = new AgentControlSession({
-    ...h.deps,
-    firefoxCall: async (_owner, operation, payload) => {
-      calls.push({ operation, payload });
-      return operation === "mcp-list" ? [{ name: "browser_snapshot" }] : { content: [] };
-    },
-  });
-
-  expect(await session.enqueue(wire("firefox.tools.list", { profileId: "profile1" }))).toMatchObject({
-    ok: true, result: { tools: [{ name: "browser_snapshot" }] },
-  });
-  expect(await session.enqueue(wire("firefox.tools.call", {
-    profileId: "profile1", name: "browser_snapshot", arguments: { compact: true },
-  }))).toMatchObject({ ok: true, result: { content: [] } });
-  expect(calls).toEqual([
-    { operation: "mcp-list", payload: {} },
-    { operation: "mcp-call", payload: { name: "browser_snapshot", arguments: { compact: true } } },
-  ]);
-});
-
-test("Firefox gives the CLI script runner its private Playwright endpoint", async () => {
-  const h = harness({ active: true, firefox: true });
-  const operations: string[] = [];
-  const session = new AgentControlSession({
-    ...h.deps,
-    firefoxCall: async (_owner, operation) => {
-      operations.push(operation);
-      return { endpoint: "ws://127.0.0.1:41234/secret" };
-    },
-  });
-  expect(await session.enqueue(wire("firefox.playwrightEndpoint", { profileId: "profile1" }))).toMatchObject({
-    ok: true, result: { endpoint: "ws://127.0.0.1:41234/secret" },
-  });
-  expect(operations).toEqual(["playwright-endpoint"]);
 });
 
 test("an existing browser rejects a launch-mode change", async () => {
@@ -618,25 +551,19 @@ async function onHost(platform: "win32" | "darwin" | "linux", run: () => Promise
 }
 
 // The MCP create tool and `aliasmode-mcp profiles create` both send this request.
-test.each([
-  ["win32", "chromium", "aliasmode"],
-  ["darwin", "firefox", undefined],
-  ["linux", "firefox", undefined],
-] as const)("profiles.create on %s defaults to %s, and an explicit browser request wins", async (platform, engine, runtime) => {
+test.each(["win32", "darwin", "linux"] as const)("profiles.create on %s uses Chromium only", async (platform) => {
   const h = harness();
   const saved: any[] = [];
   const session = new AgentControlSession({ ...h.deps, store: { ...h.deps.store, upsertProfile: (profile: any) => saved.push(profile) } as any });
   await onHost(platform, async () => {
-    for (const input of [{}, { chromiumRuntime: "cloakbrowser" }, { engine: "chromium" }, { engine: "firefox" }]) {
+    for (const input of [{}, { chromiumRuntime: "cloakbrowser" }, { engine: "chromium" }]) {
       expect(await session.enqueue(wire("profiles.create", { input: { name: "agent", ...input } }))).toMatchObject({ ok: true });
     }
+    expect(await session.enqueue(wire("profiles.create", { input: { name: "legacy", engine: "firefox" } }))).toMatchObject({ ok: false });
   });
-  expect(saved.map((profile) => [profile.engine, profile.chromiumRuntime])).toEqual([
-    [engine, runtime],
-    ["chromium", undefined],
-    ["chromium", "aliasmode"],
-    ["firefox", undefined],
-  ]);
+  expect(saved).toHaveLength(3);
+  expect(saved.every((profile) => profile.engine === "chromium")).toBe(true);
+  expect(saved[1]!.chromiumRuntime).toBeUndefined();
 });
 
 test("a new identity runs as cleanup and the connection keeps owning the browser it opened again", async () => {

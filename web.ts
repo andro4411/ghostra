@@ -108,12 +108,9 @@ function escapeHtml(s: unknown): string {
 function renderProfileCard(store: ProfileStore, id: string): Response {
   const p = store.getProfile(id);
   if (!p) return new Response("unknown profile", { status: 404, headers: { "content-type": "text/plain" } });
-  const engine = typeof p === "object" && "engine" in p && p.engine === "firefox" ? "firefox" : "chromium";
-  // Named as in the dashboard.
-  const browser = engine === "firefox" ? "AliasMode Firefox" : p.chromiumRuntime ? "AliasMode Chromium" : "CloakBrowser";
-  const capabilities = engine === "firefox"
-    ? "Native Firefox profile · Playwright, MCP, and Firefox add-ons"
-    : "CDP, PDF, and Chrome extensions";
+  // All profiles are Chromium; distinguish the installed Chromium runtime only.
+  const browser = p.chromiumRuntime ? "AliasMode Chromium" : "CloakBrowser";
+  const capabilities = "CDP, PDF, Chromium extensions, and Playwright";
   // Same number the browser window title and identity bookmark show: the
   // operator's custom NO. first, the store serial as fallback.
   const no = profileDisplayNo(p.customNo, store.getSerial(id)) ?? "?";

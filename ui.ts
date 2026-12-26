@@ -96,8 +96,8 @@ export interface UiHealthMetadata {
 export interface UiProfile {
   id: string;
   name: string;
-  /** Browser family. Legacy profiles without a value are Chromium. */
-  engine: "chromium" | "firefox";
+  /** Chromium is the only supported browser engine. */
+  engine: "chromium";
   /** Present only for the opt-in Chromium 155 beta. */
   chromiumRuntime?: ChromiumRuntime;
   group: string;
@@ -141,22 +141,17 @@ export interface UiProfile {
   fpCapturedAt: string;
 }
 
-function profileEngine(profile: unknown): "chromium" | "firefox" {
-  return typeof profile === "object" && profile !== null && "engine" in profile && profile.engine === "firefox"
-    ? "firefox"
-    : "chromium";
+function profileEngine(_profile: unknown): "chromium" {
+  return "chromium";
 }
 
 function openResponse(
-  profile: unknown,
+  _profile: unknown,
   result: { port?: number; warning?: string },
 ): Response {
-  const engine = profileEngine(profile);
   return Response.json({
     ok: true,
-    ...(engine === "firefox"
-      ? { engine, capabilities: { cdp: false, pdf: false, chromeExtensions: false } }
-      : { port: result.port }),
+    port: result.port,
     ...(result.warning === undefined ? {} : { warning: result.warning }),
   });
 }
@@ -563,9 +558,6 @@ function applyEdits(p: Profile, set: Record<string, unknown>): boolean {
   }
   if ("platformOs" in set) {
     const platformOs = parseStrictPlatformOs(set.platformOs);
-    if (profileEngine(p) === "firefox" && platformOs !== (p.platformOs ?? "")) {
-      throw new Error("Firefox operating system cannot be changed");
-    }
     p.platformOs = platformOs;
   }
   if ("locale" in set) {
@@ -1847,8 +1839,7 @@ export async function handleUiRequest(
       applyEdits(profile, fingerprintEdits);
       const created = options.cloudBrowser ? await options.cloudBrowser.create(profile) : undefined;
       if (!created) store.upsertProfile(profile);
-      launcher.prefetchFirefoxFontPacks?.([profile]);
-      return Response.json({ ok: true, ...(created ?? { id: profile.id }) });
+            return Response.json({ ok: true, ...(created ?? { id: profile.id }) });
     } catch (e) {
       return Response.json({ ok: false, error: msg(e) }, { status: 400 });
     }
@@ -1969,8 +1960,7 @@ export async function handleUiRequest(
     if (remote) return Response.json({ ok: false, error: "remote mode: import via the hub (upload in the dashboard)" }, { status: 400 });
     try {
       const r = await importInbox(store, options.paths?.inbox);
-      launcher.prefetchFirefoxFontPacks?.(store.listProfiles());
-      return Response.json({ ok: true, ...r });
+            return Response.json({ ok: true, ...r });
     } catch (e) {
       return Response.json({ ok: false, error: msg(e) }, { status: 500 });
     }
@@ -1991,8 +1981,7 @@ export async function handleUiRequest(
       if (options.cloudBrowser) {
         const prepared = await prepareImportBuffers(uploads, console.log, override, undefined, options.timezoneFetch);
         await options.cloudBrowser.importProfiles(override.group!, prepared.imports.map(({ profile, sessionBundle }) => ({ ...profile, sessionBundle })));
-        launcher.prefetchFirefoxFontPacks?.(prepared.imports.map(({ profile }) => profile));
-        return Response.json({ ok: true, ...prepared.result });
+                return Response.json({ ok: true, ...prepared.result });
       }
       if (remote) {
         const result = await remote.importToHub(uploads, override);
@@ -2005,8 +1994,7 @@ export async function handleUiRequest(
         return Response.json({ ok: true, ...result });
       }
       const imported = await importBuffers(store, uploads, console.log, override, undefined, options.timezoneFetch);
-      launcher.prefetchFirefoxFontPacks?.(store.listProfiles());
-      return Response.json({ ok: true, ...imported });
+            return Response.json({ ok: true, ...imported });
     } catch (error) {
       const status = error instanceof ProfileImportError
         ? error.status
@@ -2610,9 +2598,8 @@ export async function handleUiRequest(
             errors.push({ id, error: "profile browser is not open", status: 409 });
             continue;
           }
-          const engine = launch.engine === "firefox" || profileEngine(store.getProfile(id)) === "firefox" ? "firefox" : "chromium";
           try {
-            await setCookies(store.getLaunch(id)!.ws, cookiesForEngine(cookies, engine));
+            await setCookies(store.getLaunch(id)!.ws, cookiesForEngine(cookies, "chromium"));
           } catch {
             // The worker error can quote the cookie value.
             errors.push({ id, error: "cookie could not be added", status: 500 });

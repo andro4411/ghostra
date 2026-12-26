@@ -1,14 +1,13 @@
 /**
  * Profiles made before a change keep their stored identity, so a new engine or app version must
- * launch them with the same arguments. The snapshot was recorded with the app before the GPU-family
- * rule (origin/main 3a5a843). Only a Firefox runtime pin may change it (its version numbers), a
+ * launch them with the same Chromium arguments. The snapshot was recorded with the app before the GPU-family
+ * rule (origin/main 3a5a843). Only a runtime pin may change it (its version numbers), a
  * launch switch that is no stored value (--aliasmode-closed-loopback-ports,
  * CertificateTransparencyAskBeforeEnabling, the built-in AI features), how a Chromium build keeps text as wide as stock
  * (--fingerprint-noise=2,fonts=0; --text-gamma and --text-contrast), and the size and place of the
  * window: every profile opened the same window until each got its own (launchWindow).
  */
 import { expect, test } from "bun:test";
-import { firefoxLaunchConfig } from "./firefox-config.ts";
 import { Launcher } from "./launcher.ts";
 import { encodePortableProfile } from "./portable-profile.ts";
 import { ProfileStore } from "./store.ts";
@@ -75,28 +74,3 @@ test("old profiles keep their Cloud payload", () => {
   expect(payloads).toMatchSnapshot();
 });
 
-test("old Firefox profiles launch with an identical config", () => {
-  const configs = SEEDS.map((seed, index) => {
-    const os = ["windows", "macos", "linux"][index % 3]!;
-    const profile = stored(index, seed, {
-      engine: "firefox",
-      firefox: {
-        version: 1,
-        runtimeVersion: "156.0.1-beta.36",
-        config: {
-          "navigator.userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:156.0) Gecko/20100101 Firefox/156.0",
-          "navigator.platform": { windows: "Win32", macos: "MacIntel", linux: "Linux x86_64" }[os]!,
-          "navigator.hardwareConcurrency": 8,
-          "screen.width": 1920,
-          "screen.height": 1080,
-          "webGl:vendor": "Google Inc. (NVIDIA)",
-          "webGl:renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0), or similar",
-          timezone: "America/New_York",
-        },
-      },
-    });
-    return firefoxLaunchConfig(profile, { text: `Old ${index}` }, undefined, "203.0.113.9", undefined, undefined, 16, undefined, undefined, "windows");
-  });
-  // Pinned to a Windows computer: the voice list depends on the computer's OS (a persona of its own OS sends none).
-  expect(configs).toMatchSnapshot();
-});

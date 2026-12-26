@@ -379,7 +379,7 @@ const VALID_DESKTOP_UA ="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/5
 const TEST_BINARY = "approved test browser binary";
 const TEST_BINARY_SHA256 = createHash("sha256").update(TEST_BINARY).digest("hex");
 
-type CloudTestEngine = "chromium" | "firefox" | "chromium155";
+type CloudTestEngine = "chromium" | "chromium155";
 
 function productionCloudPayload(engine: CloudTestEngine, profileId: string): OpenProfileResponse["payload"] {
   const base = payload();
@@ -389,19 +389,7 @@ function productionCloudPayload(engine: CloudTestEngine, profileId: string): Ope
   if (engine === "chromium155") {
     return { schemaVersion: 3, profile: { ...base.profile, chromiumRuntime: "aliasmode" }, session: base.session };
   }
-  return {
-    schemaVersion: 2,
-    profile: {
-      ...base.profile,
-      engine: "firefox",
-      firefox: {
-        version: 1,
-        runtimeVersion: "156.0.1-beta.36",
-        config: { "navigator.userAgent": "Mozilla/5.0 Firefox/156.0", timezone: "UTC" },
-      },
-    },
-    session: base.session,
-  };
+  return base;
 }
 
 async function runProductionCloudPreflight(
@@ -426,22 +414,13 @@ async function runProductionCloudPreflight(
   const launcher = new ProductionLauncher({
     store,
     binaryPath: binary,
-    firefoxBinaryPath: binary,
     expectedBinarySha256: engine === "chromium" ? pin : TEST_BINARY_SHA256,
-    expectedFirefoxBinarySha256: engine === "firefox" ? pin : TEST_BINARY_SHA256,
     dataRoot: join(root, "profiles"),
     // Linux on ARM has no Chromium 155 build, so that payload must stop at the host preflight.
     hostPlatform: engine === "chromium155" ? "linux" : "darwin",
     hostArch: "arm64",
     spawn: failAtNativeBoundary,
     // A Windows persona on this macOS host reads the Windows font pack; no download here.
-    ensureFirefoxFontPack: async (packRoot, pack) => join(packRoot, pack.os),
-    firefoxRuntime: {
-      reserve: async () => failAtNativeBoundary(),
-      start: async () => { throw new Error("Firefox owner start should not run"); },
-      call: async () => { throw new Error("Firefox owner call should not run"); },
-      close: async () => {},
-    },
     findProfileDirHolderPids: async () => [],
   });
   const coordinator = new CloudBrowserCoordinator({
@@ -483,10 +462,7 @@ async function runProductionCloudPreflight(
 }
 
 test("dashboard Cloud preflight distinguishes missing engine pins before native boundaries", async () => {
-  for (const [engine, reason] of [
-    ["chromium", "chromium_setup"],
-    ["firefox", "firefox_setup"],
-  ] as const) {
+  for (const [engine, reason] of [["chromium", "chromium_setup"]] as const) {
     const missing = await runProductionCloudPreflight(engine, "");
     try {
       expect(missing.status).toBe(500);
@@ -503,7 +479,7 @@ test("dashboard Cloud preflight distinguishes missing engine pins before native 
     try {
       expect(approved.status).toBe(500);
       expect(approved.result).toMatchObject({ ok: false, error: expect.stringContaining("browser_launch/process_spawn") });
-      expect(approved.boundaryCalls).toBe(engine === "chromium" ? 2 : 1);
+      expect(approved.boundaryCalls).toBe(2);
     } finally {
       approved.cleanup();
     }
@@ -520,84 +496,6 @@ test("Cloud opens a Chromium 155 beta payload on the beta runtime, never CloakBr
     expect(beta.boundaryCalls).toBe(0);
   } finally {
     beta.cleanup();
-  }
-});
-
-test("legacy Chromium and native Firefox Cloud profiles preflight independently", async () => {
-  const root = mkdtempSync(join(tmpdir(), "aliasmode-cloud-two-engine-"));
-  try {
-    const legacyChromium = await runProductionCloudPreflight(
-      "chromium", TEST_BINARY_SHA256, "legacy-chromium", root,
-    );
-    try {
-      expect(legacyChromium.status).toBe(500);
-      expect(legacyChromium.result).toMatchObject({ error: expect.stringContaining("browser_launch/process_spawn") });
-      expect(legacyChromium.boundaryCalls).toBe(2);
-    } finally {
-      legacyChromium.cleanup(false);
-    }
-    const nativeFirefox = await runProductionCloudPreflight(
-      "firefox", TEST_BINARY_SHA256, "native-firefox", root,
-    );
-    try {
-      expect(nativeFirefox.status).toBe(500);
-      expect(nativeFirefox.result).toMatchObject({ error: expect.stringContaining("browser_launch/process_spawn") });
-      expect(nativeFirefox.boundaryCalls).toBe(1);
-    } finally {
-      nativeFirefox.cleanup(false);
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("Firefox Cloud checkpoints preserve V2 through offline close", async () => {
-  const state = setup({ closeTransportFailure: true });
-  const options = (state.coordinator as any).options;
-  const legacy = payload();
-  const firefoxPayload = {
-    ...legacy,
-    schemaVersion: 2,
-    profile: {
-      ...legacy.profile,
-      engine: "firefox",
-      firefox: { version: 1, runtimeVersion: "156.0.1-beta.36", config: { timezone: "UTC" } },
-    },
-  };
-  options.cloud.openProfile = async () => ({
-    ok: true, registrationId: "registration1", baseVersion: 4,
-    payload: firefoxPayload, activeOpens: [],
-  });
-  const start = options.launcher.start;
-  const endpoint = "firefox://127.0.0.1:9222/generation";
-  options.launcher.start = async (...args: unknown[]) => {
-    const result = await start(...args);
-    state.store.recordLaunch({ ...state.store.getLaunch("profile1")!, engine: "firefox", ws: endpoint });
-    return { ...result, ws: endpoint };
-  };
-  options.applySession = async (ws: string) => { expect(ws).toBe(endpoint); };
-  const session = { ...legacy.session, tabs: ["https://x.com/messages"], origins: [] };
-  options.readSession = async (ws: string) => { expect(ws).toBe(endpoint); return JSON.stringify(session); };
-  try {
-    expect((await state.coordinator.open("profile1", ["--window-size=1200,800"])).ok).toBe(true);
-    const roster = await state.coordinator.listRoster();
-    expect(roster.profiles[0]?.engine).toBe("firefox");
-    expect(roster.profiles[0]).not.toHaveProperty("debugPort");
-    const migrated = state.store.getProfile("profile1")!;
-    expect(migrated.locale).toBe("en-US");
-    expect(migrated.firefox!.config.fonts).toBeArray();
-    const openingCheckpoint = state.queue.get(state.queue.list("account1")[0]!.id, "account1")!;
-    expect(openingCheckpoint.payload.profile).toEqual(encodePortableProfile(migrated).profile);
-    expect(await state.coordinator.close("profile1")).toEqual({ closed: true, sync: "pending" });
-    const pending = state.queue.get(state.queue.list("account1")[0]!.id, "account1")!;
-    expect(pending.readyToSubmit).toBe(true);
-    expect(pending.payload.schemaVersion).toBe(2);
-    expect(pending.payload.profile).toEqual(encodePortableProfile(migrated).profile);
-    expect(pending.payload.session).toEqual(session);
-  } finally {
-    await state.coordinator.releaseAll(true);
-    state.queue.close();
-    state.store.close();
   }
 });
 
@@ -2672,54 +2570,6 @@ test("Cloud close preserves unavailable tabs but accepts intentional tab changes
       options.applySession = async (_endpoint: string, bundle: string) => { restoredSession = JSON.parse(bundle); };
       expect((await state.coordinator.open("profile1", ["--window-size=1200,800"])).ok).toBe(true);
       expect(restoredSession.tabs).toEqual(expectedTabs);
-      await state.coordinator.close("profile1");
-    } finally {
-      state.queue.close();
-      state.store.close();
-    }
-  }
-});
-
-test("Cloud uses immediate native-close tabs before or after Firefox exits", async () => {
-  for (const exited of [false, true]) {
-    const session = { ...payload().session, origins: [], tabs: ["https://older.example/"] };
-    const state = setup({ session, nativeSessionAvailable: true });
-    const options = (state.coordinator as any).options;
-    try {
-      expect((await state.coordinator.open("profile1", ["--window-size=1200,800"])).ok).toBe(true);
-      const launch = state.store.getLaunch("profile1")!;
-      const tabs = ["https://new.example/", "https://two.example/", "https://new.example/"];
-      options.launcher.closedFirefoxTabs = (profileId: string, generation: any) => {
-        expect(profileId).toBe("profile1");
-        expect(generation).toMatchObject({ debugPort: launch.debugPort, startedAt: launch.startedAt });
-        return tabs;
-      };
-      options.launcher.hasPageTargets = async () => false;
-      options.readSession = async () => JSON.stringify({ cookies: session.cookies, origins: [] });
-      let submitted: PortableProfileV1 | undefined;
-      const closeOpen = options.cloud.closeOpen;
-      options.cloud.closeOpen = async (registrationId: string, request: { payload: PortableProfileV1 }) => {
-        submitted = request.payload;
-        return closeOpen(registrationId, request);
-      };
-      if (exited) {
-        state.setReconcileHook(() => state.store.clearLaunch("profile1"));
-        await rosterReconciled(state.coordinator);
-      } else {
-        await state.coordinator.heartbeatOnce("profile1");
-        await state.coordinator.close("profile1");
-      }
-      expect(submitted?.session).toEqual({ ...session, tabs });
-      expect(options.launcher.matchesCloudSession("profile1", sessionBundleSignature(JSON.stringify(submitted!.session)))).toBe(true);
-      expect(state.queue.getOpen("profile1", "account1")).toBeNull();
-      state.setReconcileHook(() => {});
-      options.cloud.openProfile = async () => ({
-        ok: true, registrationId: "registration2", baseVersion: 5, payload: submitted!, activeOpens: [],
-      });
-      const restores = state.restoreEndpoints.length;
-      expect((await state.coordinator.open("profile1", ["--window-size=1200,800"])).ok).toBe(true);
-      expect(state.restoreEndpoints).toHaveLength(restores);
-      expect(state.startOptionsSeen.at(-1).resetStorage).toBe(false);
       await state.coordinator.close("profile1");
     } finally {
       state.queue.close();

@@ -3,7 +3,6 @@ import { ProfileStore } from "./store.ts";
 import type { Launcher } from "./launcher.ts";
 import { parseExport } from "./parse.ts";
 import { handleUserApi } from "./adspower-users.ts";
-import { syncFirefoxTimezone } from "./firefox-config.ts";
 
 const SAMPLE = `id=k1d0cd11
 name=acct
@@ -176,7 +175,7 @@ async function onHost(platform: "win32" | "darwin" | "linux", run: () => Promise
 }
 
 // The API's clients use the CDP WebSocket, so it creates Chromium 155 profiles on every computer.
-test.each(["win32", "darwin", "linux"] as const)("user/create on %s defaults to Chromium 155, and an explicit browser request wins", async (platform) => {
+test.each(["win32", "darwin", "linux"] as const)("user/create on %s uses Chromium 155 and rejects Firefox requests", async (platform) => {
   const { store, launcher } = setup();
   const create = async (body: object) => {
     const response = await (await handleUserApi(post("/api/v1/user/create", { name: "n", ...body }), launcher, store, null, geoip))!.json();
@@ -189,13 +188,12 @@ test.each(["win32", "darwin", "linux"] as const)("user/create on %s defaults to 
     expect(cloak.engine).toBe("chromium");
     expect(cloak.chromiumRuntime).toBeUndefined();
     expect(await create({ engine: "chromium" })).toMatchObject({ engine: "chromium", chromiumRuntime: "aliasmode" });
-    // A Firefox profile keeps the proxy's timezone in its saved configuration.
-    const firefox = await create({
-      engine: "firefox",
-      user_proxy_config: { proxy_type: "http", proxy_host: "9.9.9.9", proxy_port: "8000" },
-    });
-    expect(firefox.engine).toBe("firefox");
-    expect(firefox.firefox!.config.timezone).toBe("America/New_York");
+    const count = store.listProfiles().length;
+    const rejected = await (await handleUserApi(post("/api/v1/user/create", {
+      name: "legacy-firefox-request", engine: "firefox",
+    }), launcher, store, null, geoip))!.json();
+    expect(rejected.code).not.toBe(0);
+    expect(store.listProfiles()).toHaveLength(count);
   });
 });
 
@@ -332,37 +330,24 @@ const franceExit = async () => ({
 const exitLookupDown = async () => { throw new Error("lookup down"); };
 const newProxyUpdate = { user_id: "k1d0cd11", user_proxy_config: { proxy_host: "5.6.7.8", proxy_port: "8080" } };
 
-/** A Chromium profile made on a computer in India, and a Firefox one, both without a proxy. */
-async function indiaProfile(store: ProfileStore, launcher: Launcher, engine: "chromium" | "firefox") {
-  if (engine === "chromium") {
-    const profile = store.getProfile("k1d0cd11")!;
-    store.upsertProfile({ ...profile, proxy: null, timezone: "Asia/Kolkata", locale: "hi-IN" });
-    return "k1d0cd11";
-  }
-  const created = await (await handleUserApi(post("/api/v1/user/create", { name: "ff", engine: "firefox" }), launcher, store))!.json();
-  const profile = store.getProfile(created.data.id)!;
-  const saved = { ...profile, timezone: "Asia/Kolkata", locale: "hi-IN" };
-  syncFirefoxTimezone(saved);
-  store.upsertProfile(saved);
-  return created.data.id as string;
+/** A Chromium profile made on a computer in India, without a proxy. */
+async function indiaProfile(store: ProfileStore) {
+  const profile = store.getProfile("k1d0cd11")!;
+  store.upsertProfile({ ...profile, proxy: null, timezone: "Asia/Kolkata", locale: "hi-IN" });
+  return "k1d0cd11";
 }
 
 test.each([
-  ["chromium", "exit found", franceExit, { timezone: "Europe/Paris", locale: "fr-FR" }],
-  ["firefox", "exit found", franceExit, { timezone: "Europe/Paris", locale: "fr-FR" }],
-  ["chromium", "lookup failed", exitLookupDown, { timezone: "Asia/Kolkata", locale: "hi-IN" }],
-  ["firefox", "lookup failed", exitLookupDown, { timezone: "Asia/Kolkata", locale: "hi-IN" }],
-] as const)("user/update saves a new proxy on a %s profile from India, %s", async (engine, _outcome, geoipFetch, expected) => {
+  ["exit found", franceExit, { timezone: "Europe/Paris", locale: "fr-FR" }],
+  ["lookup failed", exitLookupDown, { timezone: "Asia/Kolkata", locale: "hi-IN" }],
+] as const)("user/update saves a new proxy on a Chromium profile from India, %s", async (_outcome, geoipFetch, expected) => {
   const { store, launcher } = setup();
-  const id = await indiaProfile(store, launcher, engine);
+  const id = await indiaProfile(store);
   const body = await (await handleUserApi(post("/api/v1/user/update", { ...newProxyUpdate, user_id: id }), launcher, store, null, geoipFetch))!.json();
-
   expect(body.code).toBe(0);
   const saved = store.getProfile(id)!;
-  expect(saved).toMatchObject({ proxy: { host: "5.6.7.8", port: "8080" }, ...expected });
-  if (engine === "firefox") {
-    expect(saved.firefox!.config).toMatchObject({ timezone: expected.timezone, "navigator.language": expected.locale });
-  }
+  expect(saved).toMatchObject({ engine: "chromium", proxy: { host: "5.6.7.8", port: "8080" }, ...expected });
+  expect(saved).not.toHaveProperty("firefox");
 });
 
 test("user/update rejects a bad proxy and an empty update without changing the profile", async () => {
@@ -718,53 +703,31 @@ test.each([false, true])("user/create applies expanded fingerprint_config fields
   expect(p.blockMedia).toBe(true);
 });
 
-test("user/create accepts single-string language, aliases, auto/empty values, and Firefox timezone sync", async () => {
+test("user/create accepts BCP-47 language, aliases, automatic values, and Chromium timezone", async () => {
   const { store, launcher } = setup();
   const create = async (body: object) => {
     const res = await (await handleUserApi(post("/api/v1/user/create", body), launcher, store, null, geoip))!.json();
     expect(res.code).toBe(0);
     return store.getProfile(res.data.id)!;
   };
-
-  const singleLang = await create({
-    name: "single-lang",
-    fingerprint_config: { language: "fr-ca" },
-  });
+  const singleLang = await create({ name: "single-lang", fingerprint_config: { language: "fr-ca" } });
   expect(singleLang.locale).toBe("fr-CA");
   expect(singleLang.localeManual).toBe(true);
-
   const aliases = await create({
     name: "aliases",
-    engine: "firefox",
     user_proxy_config: { proxy_type: "http", proxy_host: "9.9.9.9", proxy_port: "8000" },
-    fingerprint_config: {
-      locale: "ja-JP",
-      timezone: "Asia/Tokyo",
-      cores: "8",
-      os: "linux",
-      blockMedia: true,
-    },
+    fingerprint_config: { locale: "ja-JP", timezone: "Asia/Tokyo", cores: "8", os: "linux", blockMedia: true },
   });
-  expect(aliases.locale).toBe("ja-JP");
-  expect(aliases.localeManual).toBe(true);
-  expect(aliases.timezone).toBe("Asia/Tokyo");
-  expect(aliases.timezoneManual).toBe(true);
-  expect(aliases.firefox!.config.timezone).toBe("Asia/Tokyo");
-  expect(aliases.hardware).toEqual({ cores: 8 });
-  expect(aliases.platformOs).toBe("linux");
-  expect(aliases.blockMedia).toBe(true);
-
-  const autoValues = await create({
-    name: "auto-values",
-    fingerprint_config: { language: "auto", timezone: "auto" },
+  expect(aliases).toMatchObject({
+    engine: "chromium", locale: "ja-JP", localeManual: true,
+    timezone: "Asia/Tokyo", timezoneManual: true, hardware: { cores: 8 },
+    platformOs: "linux", blockMedia: true,
   });
+  expect(aliases).not.toHaveProperty("firefox");
+  const autoValues = await create({ name: "auto-values", fingerprint_config: { language: "auto", timezone: "auto" } });
   expect(autoValues.localeManual).toBeUndefined();
   expect(autoValues.timezoneManual).toBeUndefined();
-
-  const emptyArray = await create({
-    name: "empty-lang-array",
-    fingerprint_config: { language: [] },
-  });
+  const emptyArray = await create({ name: "empty-lang-array", fingerprint_config: { language: [] } });
   expect(emptyArray.localeManual).toBeUndefined();
 });
 

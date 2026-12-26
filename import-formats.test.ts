@@ -109,9 +109,9 @@ test("provider parser reads Dolphin Anty and HideMyAcc spreadsheet columns", asy
   });
 });
 
-test("local Firefox XLSX exports retain config through the full import path", async () => {
+test("legacy Firefox XLSX exports are converted to Chromium before persistence", async () => {
   const chromium = parseExport("id=local-chromium\nname=Chromium\ncookie=[]\n******************").profiles[0]!;
-  const firefox = {
+  const legacyFirefox = {
     ...parseExport("id=local-firefox\nname=Firefox\ncookie=[]\n******************").profiles[0]!,
     engine: "firefox" as const,
     firefox: {
@@ -120,14 +120,13 @@ test("local Firefox XLSX exports retain config through the full import path", as
       config: { "navigator.userAgent": "Mozilla/5.0 Firefox/156.0" },
     },
   };
-  const { headers, rows } = serializeXlsxRows([chromium, firefox]);
+  const { headers, rows } = serializeXlsxRows([chromium, legacyFirefox]);
   const summary = await parseImportFile("profiles.xlsx", await writeXlsx(headers, rows));
-
   expect(summary.profiles).toHaveLength(2);
-  expect(summary.profiles.find((profile) => profile.id === firefox.id)).toMatchObject({
-    engine: "firefox",
-    firefox: firefox.firefox,
-  });
+  const converted = summary.profiles.find((profile) => profile.id === legacyFirefox.id)!;
+  expect(converted.engine).toBe("chromium");
+  expect(converted).not.toHaveProperty("firefox");
+  expect(converted.ua).not.toContain("Firefox/");
   expect(summary.profiles.find((profile) => profile.id === chromium.id)?.engine).toBe("chromium");
 });
 

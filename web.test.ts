@@ -19,25 +19,19 @@ const webSource = readFileSync(join(import.meta.dir, "web.ts"), "utf8");
 test("profile identity cards do not fetch egress IP automatically", () => {
   expect(webSource).not.toContain("ip-api.com/json");
   expect(webSource).not.toContain("checking egress IP");
-  expect(webSource).toContain("AliasMode Firefox");
-  expect(webSource).toContain("Playwright, MCP, and Firefox add-ons");
+  expect(webSource).not.toContain("AliasMode Firefox");
+  expect(webSource).not.toContain("Firefox add-ons");
 });
 
-test("identity cards load stored Chromium and Firefox metadata without egress lookup", async () => {
+test("identity cards load Chromium runtime metadata without egress lookup", async () => {
   const store = new ProfileStore(":memory:");
-  const chromium = buildNewProfile({ chromiumRuntime: "cloakbrowser", name: "Chromium card" }, () => false);
-  const firefox = buildNewProfile({ engine: "firefox", name: "Firefox card" }, (id) => id === chromium.id);
-  const chromium155 = buildNewProfile({ chromiumRuntime: "aliasmode", name: "Chromium 155 card" }, (id) => id === chromium.id || id === firefox.id);
-  store.upsertProfiles([chromium, firefox, chromium155]);
+  const cloak = buildNewProfile({ chromiumRuntime: "cloakbrowser", name: "CloakBrowser card" }, () => false);
+  const chromium155 = buildNewProfile({ chromiumRuntime: "aliasmode", name: "Chromium 155 card" }, (id) => id === cloak.id);
+  store.upsertProfiles([cloak, chromium155]);
   const server = serveDashboard({ port: 0, launcher: {} as any, store, log: () => {} });
-
   try {
-    for (const [profile, browser] of [
-      [chromium, "CloakBrowser"],
-      [firefox, "AliasMode Firefox"],
-      [chromium155, "AliasMode Chromium"],
-    ] as const) {
-      const response = await fetch(`http://127.0.0.1:${server.port}/card?id=${profile.id}`);
+    for (const [profile, browser] of [[cloak, "CloakBrowser"], [chromium155, "AliasMode Chromium"]] as const) {
+      const response = await fetch("http://127.0.0.1:" + server.port + "/card?id=" + profile.id);
       expect(response.status).toBe(200);
       const card = await response.text();
       expect(card).toContain(browser);

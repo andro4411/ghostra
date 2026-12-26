@@ -29,7 +29,6 @@ import {
   decodeWindowsCommandLine,
   readWindowsProcessSnapshotNative,
   readWindowsProcessSnapshotWmi,
-  parseDarwinFirefoxPsSnapshot,
   parseDarwinKernelExecutablePath,
   parseDarwinKernelArgv,
   parseDarwinPsSnapshot,
@@ -48,7 +47,6 @@ import {
   type HostProcessSnapshot,
 } from "./launcher.ts";
 import { hostPlatformOs, launchWindow } from "./fingerprint.ts";
-import { matchFirefoxProcesses } from "./firefox-lifecycle.ts";
 import { parseExport } from "./parse.ts";
 import { buildNewProfile } from "./create.ts";
 import { aliasmodeChromiumExecutable } from "./aliasmode-chromium.ts";
@@ -1891,77 +1889,6 @@ test("macOS ps parsing preserves exact ownership when the app executable path ha
   })).toBeNull();
 });
 
-test("Darwin Firefox kernel argv requires the actual executable and exact profile", () => {
-  const identity = {
-    binaryPath: "/Applications/Alias Mode.app/Contents/MacOS/firefox",
-    userDataDir: "/Users/test/Alias Profiles/profile one",
-    ownerBinaryPath: "/Applications/Alias Mode.app/Contents/MacOS/bun",
-    generation: "generation-one",
-  };
-  const raw = [
-    `  101 1 /tmp/spoofed -profile ${identity.userDataDir}`,
-    `  102 1 /tmp/spoofed --aliasmode-firefox-owner=${identity.generation}`,
-  ].join("\n");
-  const snapshot = parseDarwinFirefoxPsSnapshot(raw, (pid) => pid === 101
-    ? { executablePath: identity.binaryPath, argv: [identity.binaryPath, "-profile", identity.userDataDir] }
-    : { executablePath: identity.ownerBinaryPath, argv: [identity.ownerBinaryPath, "firefox-worker.mjs", `--aliasmode-firefox-owner=${identity.generation}`] });
-
-  expect(snapshot.incomplete).toBe(false);
-  expect(snapshot.records[0]?.parentPid).toBe(1);
-  expect(matchFirefoxProcesses(identity, snapshot)).toEqual({ browsers: [101], owners: [102] });
-
-  const spoofed = parseDarwinFirefoxPsSnapshot(raw, (pid) => pid === 101
-    ? { executablePath: "/tmp/other", argv: [identity.binaryPath, "-profile", identity.userDataDir] }
-    : { executablePath: identity.ownerBinaryPath, argv: [identity.ownerBinaryPath, "firefox-worker.mjs", `--aliasmode-firefox-owner=${identity.generation}`] });
-  expect(matchFirefoxProcesses(identity, spoofed)).toBeNull();
-});
-
-test("Darwin Firefox kernel argv rejects split and sibling profiles, bad generations, and failed queries", () => {
-  const identity = {
-    binaryPath: "/Applications/Alias Mode.app/Contents/MacOS/firefox",
-    userDataDir: "/Users/test/Alias Profiles/profile one",
-    ownerBinaryPath: "/Applications/Alias Mode.app/Contents/MacOS/bun",
-    generation: "generation-one",
-  };
-  const raw = [
-    "  201 1 firefox -profile candidate",
-    "  202 1 firefox -profile candidate",
-    "  203 1 bun --aliasmode-firefox-owner=candidate",
-  ].join("\n");
-  const snapshot = parseDarwinFirefoxPsSnapshot(raw, (pid) => {
-    if (pid === 201) return {
-      executablePath: identity.binaryPath,
-      argv: [identity.binaryPath, "-profile", "/Users/test/Alias", "Profiles/profile one"],
-    };
-    if (pid === 202) return {
-      executablePath: identity.binaryPath,
-      argv: [identity.binaryPath, "-profile", `${identity.userDataDir} sibling`],
-    };
-    return {
-      executablePath: identity.ownerBinaryPath,
-      argv: [identity.ownerBinaryPath, "firefox-worker.mjs", `--aliasmode-firefox-owner=${identity.generation}-extra`],
-    };
-  });
-  expect(matchFirefoxProcesses(identity, snapshot)).toEqual({ browsers: [], owners: [] });
-
-  const malformed = parseDarwinFirefoxPsSnapshot(raw, () => null);
-  expect(malformed.incomplete).toBe(true);
-  expect(matchFirefoxProcesses(identity, malformed)).toBeNull();
-  expect(parseDarwinKernelArgv(Uint8Array.of(1, 0, 0, 0, 47, 0, 0, 102))).toBeNull();
-
-  const encoded = new TextEncoder().encode("/kernel/firefox\0\0firefox\0-profile\0/Users/test/Alias Profiles/profile one\0");
-  const valid = new Uint8Array(encoded.byteLength + 4);
-  valid[0] = 3;
-  valid.set(encoded, 4);
-  expect(parseDarwinKernelArgv(valid)).toEqual([
-    "firefox", "-profile", "/Users/test/Alias Profiles/profile one",
-  ]);
-
-  const executable = Uint8Array.of(47, 98, 105, 110, 0);
-  expect(parseDarwinKernelExecutablePath(executable, 4)).toBe("/bin");
-  expect(parseDarwinKernelExecutablePath(executable, 3)).toBeNull();
-});
-
 test("native Windows process structures decode into exact identity fields", () => {
   const entry = new Uint8Array(568);
   const entryView = new DataView(entry.buffer);
@@ -2679,46 +2606,6 @@ test("a browser file touched during its check is read again; a replaced one is r
   const replaced = verify();
   writeFileSync(binary, "another kernel!");
   await expect(replaced).rejects.toThrow();
-  store.close();
-  rmSync(root, { recursive: true, force: true });
-});
-
-test("missing Firefox kernel pin has an engine-specific preflight reason before owner startup", async () => {
-  const root = join(tmpdir(), `firefox-kernel-pin-${crypto.randomUUID()}`);
-  mkdirSync(root, { recursive: true });
-  const binary = join(root, "aliasmode-firefox");
-  writeFileSync(binary, "approved Firefox kernel");
-  const store = new ProfileStore(":memory:");
-  const profile = parseExport(SAMPLE).profiles[0]!;
-  store.upsertProfile({
-    ...profile,
-    engine: "firefox",
-    firefox: {
-      version: 1,
-      runtimeVersion: "156.0.1-beta.36",
-      config: {
-        "navigator.userAgent": "Mozilla/5.0 Firefox/156.0",
-        timezone: "UTC",
-      },
-    },
-  });
-  let spawns = 0;
-  const launcher = new ProductionLauncher({
-    store,
-    firefoxBinaryPath: binary,
-    expectedFirefoxBinarySha256: "",
-    dataRoot: join(root, "profiles"),
-    hostPlatform: "darwin",
-    hostArch: "arm64",
-    spawn: () => { spawns++; return { pid: 1, kill() {} }; },
-  });
-
-  const failure = await launcher.start("k1d0cd11").catch((error) => error);
-  expect(failure).toMatchObject({
-    failure: "preflight",
-    preflightReason: "firefox_setup",
-  });
-  expect(spawns).toBe(0);
   store.close();
   rmSync(root, { recursive: true, force: true });
 });
@@ -5844,7 +5731,7 @@ test("a Windows profile of Chromium 155 on Linux gets the Windows font pack thro
   }
   // Without the fonts the profile does not open with this computer's fonts.
   await expect(launch("linux", "aliasmode", "windows", async () => { throw new Error("offline"); }))
-    .rejects.toEqual(new BrowserLaunchError("preflight", "firefox_fonts_download"));
+    .rejects.toEqual(new BrowserLaunchError("preflight", "chromium_fonts_download"));
 });
 
 test("AliasMode Chromium gets a location near the proxy exit, closed loopback ports and its media table on Windows and Linux; CloakBrowser and the Mac build get none", async () => {
@@ -6301,22 +6188,19 @@ test("the Windows app opens a CloakBrowser profile with the downloaded build and
   store.close();
 });
 
-test("prefetch downloads each runtime and font pack that saved profiles need, and removes unpinned runtimes first", async () => {
+test("prefetch downloads only Chromium runtimes needed by saved profiles", async () => {
   const store = new ProfileStore(":memory:");
-  const root = join(tmpdir(), `aliasmode-prefetch-${crypto.randomUUID()}`);
+  const root = join(tmpdir(), `ghostra-prefetch-${crypto.randomUUID()}`);
   mkdirSync(join(root, "cloakbrowser-145.0.7632.109.2"), { recursive: true });
   mkdirSync(join(root, "chromium-155.0.8059.31-aliasmode.1"));
   const cloak = buildNewProfile({ chromiumRuntime: "cloakbrowser" }, () => false);
   const beta = buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false);
-  const firefox = buildNewProfile({ engine: "firefox", platformOs: "macos" }, () => false);
   store.upsertProfile(cloak);
-  // A browser that still runs from an older runtime keeps it.
   store.recordLaunch({
     profileId: cloak.id, pid: 1, debugPort: 9333, ws: "", startedAt: 1,
     binaryPath: join(root, "chromium-155.0.8059.31-aliasmode.1", "chrome.exe"),
   });
   const downloads: string[] = [];
-  const fontPacks: string[] = [];
   let failCloakBrowser = true;
   const logs: string[] = [];
   const launcher = new ProductionLauncher({
@@ -6332,26 +6216,19 @@ test("prefetch downloads each runtime and font pack that saved profiles need, an
       return "unused";
     },
     ensureAliasmodeChromium: async () => { downloads.push("chromium155"); return "unused"; },
-    ensureFirefoxFontPack: async (_root, pack) => { fontPacks.push(pack.os); return "unused"; },
     log: (message) => logs.push(message),
     spawn: () => { throw new Error("must not spawn"); },
   });
 
-  launcher.prefetchBrowserRuntimes([firefox]);
-  expect(downloads).toEqual([]);
-  expect(fontPacks).toEqual(["macos"]);
-  expect(readdirSync(root)).toEqual(["chromium-155.0.8059.31-aliasmode.1"]);
-  launcher.prefetchBrowserRuntimes([firefox, cloak, beta]);
   launcher.prefetchBrowserRuntimes([cloak, beta]);
   await Bun.sleep(0);
   expect(downloads).toEqual(["cloakbrowser", "chromium155"]);
   expect(logs).toEqual(["CloakBrowser download failed: offline"]);
-  // A failed background download waits for the next open or app start instead of looping.
+  expect(readdirSync(root)).toEqual(["chromium-155.0.8059.31-aliasmode.1"]);
   failCloakBrowser = false;
   launcher.prefetchBrowserRuntimes([cloak]);
   expect(downloads).toEqual(["cloakbrowser", "chromium155"]);
 
-  // A configured CloakBrowser binary needs no download.
   const configured = new ProductionLauncher({
     store, binaryPath: "C:\\cloak\\chrome.exe", dataRoot: testDataRoot(store), chromiumRuntimeRoot: root,
     hostPlatform: "win32", hostArch: "x64",

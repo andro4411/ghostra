@@ -18,7 +18,6 @@ import type { CloudAuthRuntime } from "./cloud-auth.ts";
 import type { CloudConnectionRuntime } from "./cloud-connection.ts";
 import type { CloudBrowserLifecycle } from "./cloud-browser.ts";
 import { helperEnvironment, type McpTunnelLifecycle } from "./mcp-tunnel.ts";
-import type { PendingSyncRuntime } from "./pending-sync.ts";
 import type { StatePaths } from "./paths.ts";
 import type { StorageRuntimeContext } from "./storage-location.ts";
 import {
@@ -72,7 +71,6 @@ export interface DashboardServerOptions {
   defaultCloudUrl?: string;
   cloudAuth?: CloudAuthRuntime;
   cloudConnection?: CloudConnectionRuntime;
-  pendingSync?: PendingSyncRuntime;
   cloudBrowser?: CloudBrowserLifecycle;
   mcpTunnel?: McpTunnelLifecycle;
   port?: number;

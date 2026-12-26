@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "AliasMode",
-  "version": "0.1.0-beta.82",
-  "identifier": "com.aliasmode.desktop",
+  "productName": "GHOSTRA",
+  "version": "0.0.1",
+  "identifier": "com.ghostra.browser",
   "build": {
     "frontendDist": "bootstrap"
   },
@@ -14,7 +14,7 @@
   },
   "bundle": {
     "active": true,
-    "publisher": "AliasMode",
+    "publisher": "GHOSTRA",
     "copyright": "Copyright © 2026 Xreacher",
     "createUpdaterArtifacts": true,
     "targets": ["nsis"],

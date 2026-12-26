@@ -10,7 +10,7 @@
 import { readdirSync, existsSync, mkdirSync, watch, statSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { completeProfileFingerprint } from "./firefox-config.ts";
+import { completeProfileFingerprint } from "./profile-engine.ts";
 import { withDefaultBrowser } from "./create.ts";
 import { waitForHostGpu } from "./host-gpu.ts";
 import type { ParsedProfileImport } from "./parse.ts";

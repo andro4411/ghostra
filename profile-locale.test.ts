@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { canonicalTimezone, localeForCountry, localeForTimezone, localeTimezoneMismatch, normalizeProfileLocale } from "./profile-locale.ts";
-import { completeProfileFingerprint } from "./firefox-config.ts";
+import { completeProfileFingerprint } from "./profile-engine.ts";
 import { buildNewProfile } from "./create.ts";
 import { deriveFingerprintFlags } from "./fingerprint.ts";
 import fonts from "camoufox-js/dist/mappings/fonts.config.js";

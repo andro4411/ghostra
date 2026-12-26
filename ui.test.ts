@@ -4024,7 +4024,7 @@ test("Cloud restore treats device and membership revocation as permanent", async
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ refreshToken: "refresh", deviceCredential: "device" }),
-    }), {} as any, s, null, { cloudAuth, cloudConnection, pendingSync });
+    }), {} as any, s, null, { cloudAuth, cloudConnection });
 
     expect(response!.status).toBe(401);
     expect(await response!.json()).toMatchObject({

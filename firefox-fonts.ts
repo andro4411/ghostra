@@ -97,26 +97,6 @@ export function firefoxFontPackPrefs(fontsDir: string, platform: NodeJS.Platform
  * its engine shows only the fonts of the profile's OS, so a Windows profile needs Windows fonts
  * installed. The system's fonts stay installed for everything else. Written once, beside the pack.
  */
-export function chromiumFontconfigFile(fontsDir: string, systemConf = "/etc/fonts/fonts.conf"): string {
-  const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const content = `<?xml version="1.0"?>
-<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
-<fontconfig>
-  <include ignore_missing="yes">${escape(systemConf)}</include>
-  <dir>${escape(fontsDir)}</dir>
-</fontconfig>
-`;
-  const file = join(dirname(fontsDir), "chromium-fonts.conf");
-  try {
-    if (readFileSync(file, "utf8") === content) return file;
-  } catch {}
-  // Renamed into place, so a browser starting at the same time never reads half a file.
-  const temp = `${file}.${process.pid}-${Date.now()}.tmp`;
-  writeFileSync(temp, content);
-  renameSync(temp, file);
-  return file;
-}
-
 export interface FirefoxFontPackDeps {
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   extract?: (archive: string, directory: string) => Promise<void>;

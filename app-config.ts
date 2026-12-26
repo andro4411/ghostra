@@ -81,8 +81,9 @@ export class AppConfigStore {
     return normalized;
   }
 
-  setMode(mode: "local", cloudUrl?: string): AppConfig {
+  setMode(_mode: Exclude<AppMode, "unconfigured">, cloudUrl?: string): AppConfig {
     const current = this.read();
-    return this.write({ ...current, mode, ...(cloudUrl ? { cloudUrl } : {}) });
+    // Legacy callers may still request Cloud mode; profile storage is now always local.
+    return this.write({ ...current, mode: "local", ...(cloudUrl ? { cloudUrl } : {}) });
   }
 }

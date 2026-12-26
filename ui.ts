@@ -628,6 +628,8 @@ export interface UiRuntimeOptions {
   defaultCloudUrl?: string;
   cloudAuth?: CloudAuthRuntime;
   cloudConnection?: CloudConnectionRuntime;
+  /** @deprecated Ignored. Profile synchronization has been retired. */
+  pendingSync?: unknown;
   cloudBrowser?: CloudBrowserLifecycle;
   mcpTunnel?: McpTunnelLifecycle;
   health?: UiHealthMetadata | null;

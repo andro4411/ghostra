@@ -453,7 +453,6 @@ export function serveDashboard(opts: DashboardServerOptions) {
           defaultCloudUrl: opts.defaultCloudUrl,
           cloudAuth: opts.cloudAuth,
           cloudConnection: opts.cloudConnection,
-          pendingSync: opts.pendingSync,
           cloudBrowser: opts.cloudBrowser,
           mcpTunnel: opts.mcpTunnel,
           health: opts.health,

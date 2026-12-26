@@ -1,4 +1,3 @@
-mod browser;
 mod credentials;
 mod releases;
 mod runtime_descriptor;
@@ -275,7 +274,7 @@ fn present_import_result(app: &tauri::AppHandle, ok: bool, message: &str) {
         .blocking_show();
 }
 
-/// Brings the browser window of `pid` to the front on Windows. Firefox's own raise only restores
+/// Brings the browser window of `pid` to the front on Windows. The browser's own raise only restores
 /// a minimized window, and Windows lets only the active app move another app's window forward;
 /// this app is active while the user clicks "Bring to front".
 #[tauri::command]
@@ -328,7 +327,7 @@ fn raise_window(pid: u32) {
     let _ = pid;
 }
 
-/// The process and its direct children: Firefox starts through a launcher, and the child owns the window.
+/// The process and its direct children: A browser starts through a launcher, and the child owns the window.
 #[cfg(windows)]
 fn with_children(pid: u32) -> Vec<u32> {
     use windows::Win32::Foundation::CloseHandle;
@@ -825,8 +824,6 @@ pub fn run() {
             credentials::set_secret_dir(&default_data_dir);
 
             let resource_dir = app.path().resource_dir()?;
-            let mut firefox = browser::verify_firefox_resource(&resource_dir).map_err(boxed)?;
-            firefox.executable = cli_compatible_windows_path(&firefox.executable);
             let playwright_runtime = cli_compatible_windows_path(
                 &resource_dir
                     .join("playwright")
@@ -847,13 +844,11 @@ pub fn run() {
                 "node"
             });
             let worker_script = playwright_runtime.join("worker.mjs");
-            let firefox_worker_script = playwright_runtime.join("firefox-worker.mjs");
             let playwright_worker_script = playwright_runtime.join("playwright-worker.mjs");
             let agent_root = playwright_runtime.join("agent");
             if !playwright_manifest.is_file()
                 || !node_executable.is_file()
                 || !worker_script.is_file()
-                || !firefox_worker_script.is_file()
                 || !playwright_worker_script.is_file()
                 || !agent_root.join("mcp-host.mjs").is_file()
                 || !agent_root.join("playwright-proxy.mjs").is_file()
@@ -896,7 +891,6 @@ pub fn run() {
                 &data_dir,
                 storage.runtimes_dir.as_deref(),
                 storage.warning.as_deref(),
-                &firefox,
                 &playwright_runtime,
                 &nonce,
                 &agent_nonce,

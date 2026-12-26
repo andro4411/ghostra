@@ -136,7 +136,7 @@ test("legacy Firefox exports become Chromium before persistence and retain accou
     "engine=firefox",
     'firefox_config={"version":1,"runtimeVersion":"159.0","config":{"timezone":"Europe/London"}}',
     "ua=Mozilla/5.0 Firefox/159.0",
-    'session={"cookies":[{"name":"auth_token","value":"session-value","domain":".x.com","path":"/","session":false}],"origins":[{"origin":"https://x.com","localStorage":[{"name":"token","value":"history"}]}]}',
+    'session={"cookies":[{"name":"auth_token","value":"session-value","domain":".x.com","path":"/","session":false}],"origins":[{"origin":"https://x.com","localStorage":[{"name":"token","value":"history"}]}],"tabs":["https://x.com/dashboard"]}',
   ].join("\n") + "\n******************";
   const parsed = parseExport(text);
   expect(parsed.imports[0]!.validationErrors).toEqual([]);
@@ -156,6 +156,7 @@ test("legacy Firefox exports become Chromium before persistence and retain accou
   expect(saved.proxy).toMatchObject({ host: "1.2.3.4", port: "8080", user: "u", pass: "p" });
   expect(saved.cookies).toEqual([expect.objectContaining({ name: "auth_token", value: "session-value" })]);
   expect(store.getSessionBundle("legacy-firefox")).toContain('"https://x.com"');
+  expect(store.getSessionBundle("legacy-firefox")).toContain('"https://x.com/dashboard"');
   expect(saved).not.toHaveProperty("firefox");
   expect(saved.ua).not.toContain("Firefox/");
   store.close();

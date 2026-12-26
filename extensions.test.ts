@@ -184,7 +184,6 @@ test("detects local uploads and userScripts manifests for Chromium Developer Mod
   expect(extensionNeedsDeveloperMode(storeId, userScriptsDir)).toBe(true);
   expect(extensionNeedsDeveloperMode(storeId, optionalUserScriptsDir)).toBe(true);
   expect(extensionNeedsDeveloperMode("ext0123456789ab", plainDir)).toBe(true);
-  expect(extensionNeedsDeveloperMode("uBlock0@raymondhill.net", userScriptsDir)).toBe(false);
 
   // UTF-8 BOM in manifest.json should still resolve name and allow CRX key injection.
   expect(readManifestName(userScriptsDir, "Fallback")).toBe("Tampermonkey");

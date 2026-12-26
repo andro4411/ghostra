@@ -21,7 +21,7 @@
  * and dropping AdsPower's own extension cookies.
  */
 
-import { normalizeChromiumRuntime, normalizeProfileEngine } from "./firefox-config.ts";
+import { normalizeChromiumRuntime, normalizeProfileEngine } from "./profile-engine.ts";
 import type { ChromiumRuntime, CookieRecord, Profile, ProfileHardware, ProfileIdentity, ProxySpec } from "./types.ts";
 import { deterministicSeed, normalizeProfileHardware, normalizeProfileIdentity, parseResolution, platformFromUA } from "./fingerprint.ts";
 import { normalizeProxyType, parseProxySpec, proxyLegacyString } from "./proxy.ts";

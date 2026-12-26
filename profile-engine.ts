@@ -18,3 +18,12 @@ export function normalizeChromiumRuntime(value: unknown, engine: ProfileEngine):
   if (engine !== "chromium") throw new Error("only Chromium profiles can choose a Chromium runtime");
   return value === "aliasmode" ? value : undefined;
 }
+
+import type { Profile } from "./types.ts";
+import { localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
+
+/** Normalize a persisted Chromium profile without consulting a legacy browser engine. */
+export function completeProfileFingerprint(profile: Profile): Profile {
+  const locale = normalizeProfileLocale(profile.locale) ?? localeForTimezone(profile.timezone);
+  return { ...profile, engine: "chromium", locale };
+}

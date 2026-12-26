@@ -17,6 +17,8 @@ import { isSoftwareRenderer } from "./software-host.ts";
 import { firefoxMediaDevices, firefoxSpeechdGrid, firefoxVoices, type PersonaOs } from "./firefox-media.ts";
 import type { ProfileGeolocation } from "./geoip.ts";
 
+type PersonaOs = "windows" | "macos" | "linux";
+
 const generatorAssetInputs = [
   ["fingerprint-network-definition.zip", fingerprintNetworkDefinitionPath],
   ["input-network-definition.zip", inputNetworkDefinitionPath],

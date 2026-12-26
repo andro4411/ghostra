@@ -1647,7 +1647,7 @@ export class Launcher {
     if (!pending.length) return;
     const current = pending.filter(cookieIsCurrent);
     try {
-      if (current.length) await this.setCookiesFn(ws, cookiesForEngine(current, this.store.getProfile(profileId)?.engine === "firefox" ? "firefox" : "chromium"));
+      if (current.length) await this.setCookiesFn(ws, cookiesForEngine(current, "chromium"));
       this.store.clearPendingCookies(profileId, pending);
       this.log(`${profileId}: set ${current.length} cookie(s) added while it was closed`);
     } catch (err) {

@@ -840,19 +840,15 @@ export function normalizeFirefoxProfileConfig(value: unknown): FirefoxProfileCon
   };
 }
 
-/** Treat a missing legacy engine as Chromium and reject malformed combinations. */
+/** Missing legacy engine values mean Chromium; new or un-migrated Firefox records are rejected. */
 export function normalizeProfileEngine(value: unknown, firefox: unknown): {
-  engine: ProfileEngine;
-  firefox?: FirefoxProfileConfig;
+  engine: "chromium";
 } {
-  const engine = value === undefined ? "chromium" : value;
-  if (engine !== "chromium" && engine !== "firefox") throw new Error("unsupported profile engine");
-  if (engine === "firefox") {
-    if (firefox === undefined) throw new Error("Firefox profiles require a Firefox config");
-    return { engine, firefox: normalizeFirefoxProfileConfig(firefox) };
+  if (value !== undefined && value !== null && value !== "" && value !== "chromium") {
+    throw new Error("only Chromium profiles are supported");
   }
-  if (firefox !== undefined) throw new Error("Chromium profiles cannot include a Firefox config");
-  return { engine };
+  if (firefox !== undefined) throw new Error("Firefox profile configuration is no longer supported");
+  return { engine: "chromium" };
 }
 
 /** Absent, empty, or "cloakbrowser" means the CloakBrowser runtime, which is stored as no runtime. */

@@ -54,28 +54,20 @@ test("blockMedia persists, clears on edit, and defaults to absent", () => {
   store.close();
 });
 
-test("store persists a Firefox identity and rejects in-place engine conversion", () => {
+test("store rejects new Firefox profiles after the Chromium-only migration", () => {
   const store = memStore();
   const chromium = parseExport(SAMPLE).profiles[0]!;
-  const firefox: Profile = {
+  expect(() => store.upsertProfile({
     ...chromium,
     engine: "firefox",
     firefox: {
       version: 1,
       runtimeVersion: "159.0-beta.43",
-      config: { "navigator.userAgent": "Mozilla/5.0 Firefox/159.0", nested: { value: true } },
+      config: { "navigator.userAgent": "Mozilla/5.0 Firefox/159.0" },
     },
-  };
-
-  store.upsertProfile(firefox);
-  expect(store.getProfile(firefox.id)).toMatchObject({
-    engine: "firefox",
-    firefox: firefox.firefox,
-  });
-  expect(() => store.upsertProfile({ ...chromium, engine: "chromium" })).toThrow("cannot change in place");
-  expect(() => store.upsertProfile({ ...firefox, firefox: { ...firefox.firefox!, version: 2 as any } })).toThrow(
-    "unsupported Firefox profile config version",
-  );
+  })).toThrow("only Chromium profiles are supported");
+  store.upsertProfile(chromium);
+  expect(store.getProfile(chromium.id)?.engine).toBe("chromium");
   store.close();
 });
 

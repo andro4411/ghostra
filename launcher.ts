@@ -36,7 +36,7 @@ import { cookiesForEngine } from "./parse.ts";
 import type { ProfileStore } from "./store.ts";
 import { lookupProxyExitLocation, profileGeolocation, type ExitLocation, type ProfileGeolocation } from "./geoip.ts";
 import { proxyId } from "./proxy-pool.ts";
-import { canonicalTimezone, localeAfterProxyExit } from "./profile-locale.ts";
+import { canonicalTimezone, localeAfterProxyExit, localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
 import type { AutofillBridge } from "./autofill-bridge.ts";
 import { AUTOFILL_EXTENSION_REVISION, autofillExtensionDir } from "./autofill-extension.ts";
 import { extensionNeedsDeveloperMode, isFirefoxAddonId } from "./extensions.ts";
@@ -60,8 +60,8 @@ import { callFirefoxOwner, closeFirefoxOwner, firefoxEndpoint, FirefoxOwnerError
 import { matchFirefoxProcesses } from "./firefox-lifecycle.ts";
 import { isDeepStrictEqual } from "node:util";
 import {
-  completeProfileFingerprint, FIREFOX_RUNTIME_VERSION, firefoxLaunchConfig, firefoxPersonaOs, hostPersonaOs, firefoxStartupPrefs, intelMacGraphicsVendor,
-  type MacGraphicsVendor, syncFirefoxTimezone, SITE_CACHE_CAP_BYTES,
+  FIREFOX_RUNTIME_VERSION, firefoxLaunchConfig, firefoxPersonaOs, hostPersonaOs, firefoxStartupPrefs, intelMacGraphicsVendor,
+  type MacGraphicsVendor,
 } from "./firefox-config.ts";
 import { chromiumFontconfigFile } from "./chromium-fonts.ts";
 import {
@@ -908,6 +908,7 @@ async function directoryBytes(dir: string): Promise<number> {
   }
   return total;
 }
+const SITE_CACHE_CAP_BYTES = 35 * 1024 * 1024;
 const SITE_CACHE_DIRS = ["Default/Code Cache", "Default/Cache"];
 const CACHE_DIRS = [...SITE_CACHE_DIRS, ...POST_STOP_CACHE_DIRS];
 const FIREFOX_CACHE_DIRS = ["cache2", "startupCache", "shader-cache"];
@@ -2229,9 +2230,10 @@ export class Launcher {
     }
 
     if (hadLaunch) {
-      // Clearing a stopped legacy launch completes its saved locale and fonts.
+      // A closed profile may have gained its default locale during legacy migration.
       const current = this.store.getProfile(profileId);
-      if (!isDeepStrictEqual(current, completeProfileFingerprint(profile))) {
+      const expected = { ...profile, locale: normalizeProfileLocale(profile.locale) ?? localeForTimezone(profile.timezone) };
+      if (!isDeepStrictEqual(current, expected)) {
         throw new LaunchRefusal("profile_changed", `profile ${profileId} changed during closed-profile migration; launch aborted`);
       }
       profile = current!;
@@ -2268,7 +2270,6 @@ export class Launcher {
     if (exitTimezone && exitTimezone !== savedTimezone && !profile.timezoneManual) {
       const unchanged = this.requireUnchangedProfile(profileId, profileSnapshot, "proxy exit lookup");
       const updated = { ...unchanged, timezone: exitTimezone, locale: localeAfterProxyExit(unchanged, { ...exit!, timezone: exitTimezone }) };
-      syncFirefoxTimezone(updated);
       this.store.upsertProfile(updated);
       profile = this.store.getProfile(profileId)!;
       profileSnapshot = JSON.stringify(profile);

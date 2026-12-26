@@ -3831,7 +3831,6 @@ test("Cloud restore retains rotated auth, device, and queue state after a retrya
   expect(cleared).toBe(0);
   expect(JSON.stringify(body)).not.toContain("stored-refresh-token");
   expect(JSON.stringify(body)).not.toContain("stored-device-credential");
-  expect(body.queueKey).toBeUndefined();
 
   const recovered = await handleUiRequest(new Request("http://x/ui/api/cloud-auth/restore", {
     method: "POST",
@@ -3933,7 +3932,6 @@ test("Cloud restore clears only invalid session state after a permanent refresh 
     body: JSON.stringify({
       refreshToken: "invalid-stored-refresh",
       deviceCredential: "stored-device-credential",
-      queueKey,
     }),
   }), {} as any, s, null, { cloudAuth, cloudConnection });
   const body = await response!.json();
@@ -3952,7 +3950,6 @@ test("Cloud restore clears only invalid session state after a permanent refresh 
   expect(cloudAuth.state()).toEqual({ authenticated: false });
   expect(JSON.stringify(body)).not.toContain("invalid-stored-refresh");
   expect(JSON.stringify(body)).not.toContain("stored-device-credential");
-  pendingSync.close();
   s.close();
 });
 
@@ -3981,7 +3978,7 @@ test("Cloud restore treats unverified email as permanent and clears credentials 
       refreshToken: "unverified-refresh",
       deviceCredential: "stored-device-credential",
     }),
-  }), {} as any, s, null, { cloudAuth, cloudConnection, pendingSync });
+  }), {} as any, s, null, { cloudAuth, cloudConnection });
   const body = await response!.json();
 
   expect(response!.status).toBe(401);
@@ -3996,7 +3993,6 @@ test("Cloud restore treats unverified email as permanent and clears credentials 
   expect([localClears, remoteSignOuts, deviceClears]).toEqual([1, 0, 1]);
   expect(JSON.stringify(body)).not.toContain("unverified-refresh");
   expect(JSON.stringify(body)).not.toContain("stored-device-credential");
-  expect(JSON.stringify(body)).not.toContain("stored-queue-key");
   s.close();
 });
 
@@ -4086,8 +4082,6 @@ test("Cloud sign-out returns success after a remote logout failure", async () =>
   const cloudConnection = {
     clearDevice() { calls.push("clearDevice"); },
   } as unknown as CloudConnectionRuntime;
-  const pendingSync = { close() { calls.push("closeQueue"); } } as unknown as PendingSyncRuntime;
-  const cloudBrowser = { async releaseAll() { calls.push("releaseAll"); return true; } } as any;
   const mcpTunnel = {
     async disconnect() { calls.push("disconnectTunnel"); },
     refresh() { calls.push("refreshTunnel"); },
@@ -4095,14 +4089,12 @@ test("Cloud sign-out returns success after a remote logout failure", async () =>
 
   const response = await handleUiRequest(new Request("http://x/ui/api/cloud-auth/signout", {
     method: "POST", headers: { "content-type": "application/json" }, body: "{}",
-  }), {} as any, s, null, { cloudAuth, cloudConnection, pendingSync, cloudBrowser, mcpTunnel });
+  }), {} as any, s, null, { cloudAuth, cloudConnection, mcpTunnel });
 
   expect(response!.status).toBe(200);
   expect(cloudAuth.state()).toEqual({ authenticated: false });
   expect(calls).toEqual([
     "disconnectTunnel",
-    "releaseAll",
-    "closeQueue",
     "clearDevice",
     "clearCredentials",
   ]);

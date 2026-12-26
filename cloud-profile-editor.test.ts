@@ -3,7 +3,7 @@ import { CloudApiError } from "./cloud-client.ts";
 import { CloudProfileEditor } from "./cloud-profile-editor.ts";
 import { proxyId } from "./proxy-pool.ts";
 import type { PortableProfileV1, PortableProfileV2 } from "./contracts/cloud-v1.ts";
-import { completeProfileFingerprint } from "./firefox-config.ts";
+import { completeProfileFingerprint } from "./profile-engine.ts";
 import { launchWindow } from "./fingerprint.ts";
 import { decodePortableProfile } from "./portable-profile.ts";
 import { localeForTimezone } from "./profile-locale.ts";

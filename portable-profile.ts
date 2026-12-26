@@ -1,5 +1,5 @@
 import type { PortableProfile, PortableProfileV1, PortableProfileV2, PortableProfileV3, PortableProfileV4, PortableProfileV5, PortableSessionV1 } from "./contracts/cloud-v1.ts";
-import type { ChromiumRuntime, FirefoxProfileConfig, Profile, ProfileHardware } from "./types.ts";
+import type { ChromiumRuntime, Profile, ProfileHardware } from "./types.ts";
 import { normalizeChromiumRuntime, normalizeProfileEngine } from "./profile-engine.ts";
 import { normalizeProfileHardware, normalizeProfileIdentity } from "./fingerprint.ts";
 import { assertValidProfile, isDisplayScale } from "./profile-validation.ts";
@@ -22,11 +22,6 @@ function portableSession(raw: unknown): PortableSessionV1 {
 }
 
 /** `newIdentity` is for the New identity upload only; every other save leaves it out. */
-export function encodePortableProfile(
-  profile: Profile & { engine: "firefox"; firefox: FirefoxProfileConfig },
-  sessionBundle?: string,
-  newIdentity?: string,
-): PortableProfileV2;
 export function encodePortableProfile(profile: Profile, sessionBundle?: string, newIdentity?: string): PortableProfileV1 | PortableProfileV3 | PortableProfileV4 | PortableProfileV5;
 export function encodePortableProfile(profile: Profile, sessionBundle?: string, newIdentity?: string): PortableProfile {
   assertValidProfile(profile);
@@ -77,13 +72,6 @@ export function encodePortableProfile(profile: Profile, sessionBundle?: string, 
   };
 
   const hardware = normalizeProfileHardware(profile.hardware);
-  if (engine.engine === "firefox") {
-    return {
-      schemaVersion: 2,
-      profile: { ...portableProfile, engine: "firefox", firefox: engine.firefox!, ...(hardware ? { hardware } : {}) },
-      session,
-    };
-  }
   // A new schema version, so older clients reject it instead of opening it on CloakBrowser.
   const chromiumRuntime = normalizeChromiumRuntime(profile.chromiumRuntime, engine.engine);
   if (chromiumRuntime) {
@@ -117,7 +105,7 @@ export function decodePortableProfile(payload: PortableProfile): {
     displayScale?: unknown;
     identity?: unknown;
   };
-  let engine;
+  let engine: { engine: "chromium" };
   let chromiumRuntime: ChromiumRuntime | undefined;
   let hardware: ProfileHardware | undefined;
   let identity: Profile["identity"];
@@ -151,8 +139,12 @@ export function decodePortableProfile(payload: PortableProfile): {
     const carried = chromiumRuntime ? identity ? 5 : 3 : hardware ? 4 : 1;
     if (schemaVersion !== carried) throw new Error("unsupported portable profile payload");
   } else if (payload.schemaVersion === 2) {
-    if (portableProfile.engine !== "firefox") throw new Error("unsupported portable profile payload");
-    engine = normalizeProfileEngine(portableProfile.engine, portableProfile.firefox);
+    // Older exports may carry a Firefox config. Import their ordinary profile/session
+    // fields as Chromium; the retired engine-specific config is deliberately discarded.
+    if (portableProfile.engine !== "firefox" || !portableProfile.firefox || typeof portableProfile.firefox !== "object") {
+      throw new Error("unsupported portable profile payload");
+    }
+    engine = normalizeProfileEngine(undefined, undefined);
   } else {
     throw new Error("unsupported portable profile payload");
   }
@@ -164,7 +156,6 @@ export function decodePortableProfile(payload: PortableProfile): {
     ...(chromiumRuntime ? { chromiumRuntime } : {}),
     ...(hardware ? { hardware } : {}),
     ...(identity ? { identity } : {}),
-    ...(engine.firefox ? { firefox: engine.firefox } : {}),
     accId: portableProfile.accId,
     name: portableProfile.name,
     group: portableProfile.group,

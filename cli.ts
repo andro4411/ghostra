@@ -2402,8 +2402,8 @@ export async function runCloudCrossDeviceAcceptance(
 
 export function cloudLauncherSmokeEngine(rest: string[]): ProfileEngine {
   const engine = flag(rest, "engine") ?? (has(rest, "engine") ? "" : "chromium");
-  if (engine !== "chromium" && engine !== "firefox") {
-    throw new Error("Cloud launcher smoke engine must be chromium or firefox");
+  if (engine !== "chromium") {
+    throw new Error("Cloud launcher smoke supports Chromium only");
   }
   return engine;
 }
@@ -2414,7 +2414,7 @@ async function runCloudLauncherSmoke(paths: StatePaths, rest: string[]): Promise
     return;
   }
   const engine = cloudLauncherSmokeEngine(rest);
-  const profileId = engine === "firefox" ? "aliasmode-firefox-cloud-smoke" : "aliasmode-cloud-smoke";
+  const profileId = "ghostra-chromium-cloud-smoke";
   const canaryWorkerTimeoutMs = has(rest, "unsafe-disable-identity-gates")
     ? UNSAFE_CANARY_TIMEOUT_MS
     : undefined;

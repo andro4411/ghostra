@@ -135,14 +135,12 @@ test("source start loads a managed runtime from its custom state root before ver
     version: 1,
     node: resolve(node),
     chromium: { path: join(root, "managed-chromium"), sha256: "a".repeat(64) },
-    firefox: { path: join(root, "managed-firefox"), sha256: "b".repeat(64) },
   };
   writeFileSync(join(root, "browser-runtime.json"), JSON.stringify(runtime));
   const applied: NodeJS.ProcessEnv = { PATH: "" };
   applySourceRuntime(root, applied);
   expect(applied.PATH).toStartWith(dirname(runtime.node));
   expect(applied.CLOAKBROWSER_BINARY_SHA256).toBe(runtime.chromium.sha256);
-  expect(applied.ALIASMODE_FIREFOX_BINARY_SHA256).toBe(runtime.firefox.sha256);
 
   const port = await freeLoopbackPort();
   const env: NodeJS.ProcessEnv = { ...process.env, PATH: "", ALIASMODE_PLAYWRIGHT_RUNTIME: "" };
@@ -290,9 +288,9 @@ test("compiled sidecar smoke restores before navigation and capture", async () =
 test("Cloud launcher smoke selects only supported browser engines", () => {
   expect(cloudLauncherSmokeEngine([])).toBe("chromium");
   expect(cloudLauncherSmokeEngine(["--engine", "chromium"])).toBe("chromium");
-  expect(cloudLauncherSmokeEngine(["--engine", "firefox"])).toBe("firefox");
-  expect(() => cloudLauncherSmokeEngine(["--engine"])).toThrow("chromium or firefox");
-  expect(() => cloudLauncherSmokeEngine(["--engine", "webkit"])).toThrow("chromium or firefox");
+  expect(() => cloudLauncherSmokeEngine(["--engine"])).toThrow("Chromium only");
+  expect(() => cloudLauncherSmokeEngine(["--engine", "firefox"])).toThrow("Chromium only");
+  expect(() => cloudLauncherSmokeEngine(["--engine", "webkit"])).toThrow("Chromium only");
 });
 
 test("Cloud launcher smoke requires fresh and repeated cached opens to stay alive and close cleanly", async () => {

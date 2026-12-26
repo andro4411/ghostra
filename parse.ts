@@ -21,7 +21,7 @@
  * and dropping AdsPower's own extension cookies.
  */
 
-import { normalizeChromiumRuntime, normalizeProfileEngine } from "./profile-engine.ts";
+import { normalizeChromiumRuntime } from "./profile-engine.ts";
 import type { ChromiumRuntime, CookieRecord, Profile, ProfileHardware, ProfileIdentity, ProxySpec } from "./types.ts";
 import { deterministicSeed, normalizeProfileHardware, normalizeProfileIdentity, parseResolution, platformFromUA } from "./fingerprint.ts";
 import { normalizeProxyType, parseProxySpec, proxyLegacyString } from "./proxy.ts";
@@ -362,31 +362,18 @@ export function parsePlatformOs(raw: string | undefined): "windows" | "macos" | 
 function parseFirefoxExport(
   rec: Record<string, string>,
   validationErrors: string[],
-): Pick<Profile, "engine" | "firefox"> {
+): Pick<Profile, "engine"> {
   const hasEngine = Object.hasOwn(rec, "engine");
   const hasConfig = !!rec.firefox_config?.trim();
   if (!hasEngine && !hasConfig) return {};
 
   const engine = (rec.engine ?? "").trim().toLowerCase();
-  if (engine === "firefox") {
-    const rawConfig = rec.firefox_config?.trim();
-    if (!rawConfig) {
-      validationErrors.push("Firefox profiles require a Firefox config");
-      return { engine: "firefox" };
-    }
-    try {
-      return { engine: "firefox", firefox: normalizeProfileEngine("firefox", JSON.parse(rawConfig)).firefox! };
-    } catch (error) {
-      validationErrors.push(error instanceof Error ? error.message : String(error));
-      return { engine: "firefox" };
-    }
-  }
   if (engine === "chromium") {
     if (hasConfig) validationErrors.push("Chromium profiles cannot include a Firefox config");
     return { engine: "chromium" };
   }
-  if (hasConfig) {
-    validationErrors.push("Firefox config requires engine=firefox");
+  if (engine === "firefox" || hasConfig) {
+    validationErrors.push("Firefox exports are no longer supported; legacy local profiles are migrated to Chromium when the database opens");
   } else {
     validationErrors.push("unsupported profile engine");
   }

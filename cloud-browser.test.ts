@@ -12,7 +12,7 @@ import { BrowserLaunchError, Launcher as ProductionLauncher } from "./launcher.t
 import { PendingSyncQueue } from "./pending-sync.ts";
 import { PlaywrightWorkerError } from "./playwright-runtime.ts";
 import { decodePortableProfile, encodePortableProfile } from "./portable-profile.ts";
-import { completeProfileFingerprint } from "./firefox-config.ts";
+import { completeProfileFingerprint } from "./profile-engine.ts";
 import { keepUnreadableOrigins, sessionBundleSignature, SessionRestoreError } from "./session.ts";
 import { ProfileStore } from "./store.ts";
 import { handleUiRequest } from "./ui.ts";

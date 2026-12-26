@@ -2636,11 +2636,8 @@ async function main() {
   let savedMode = appConfig.read();
   const firstRunMode = savedMode.mode === "unconfigured" ? desktopFirstRunMode(desktop) : null;
   if (firstRunMode) savedMode = appConfig.setMode(firstRunMode, selectedCloudUrl(savedMode));
-  if (savedMode.mode === "unconfigured" && (cmd === "start" || cmd === "serve")) {
-    savedMode = appConfig.setMode("local", selectedCloudUrl(savedMode));
-  }
   const defaultCloudUrl = selectedCloudUrl(savedMode);
-  const cloudConfig = cloudRuntimeConfiguration(savedMode);
+  const cloudConfig = cmd === "start" || cmd === "serve" ? cloudRuntimeConfiguration(savedMode) : null;
   const cloudAuth = cloudConfig
     ? new CloudAuthRuntime(
         new SupabaseAuthClient({

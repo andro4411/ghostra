@@ -809,7 +809,7 @@ export async function handleUiRequest(
         return noStoreJson({ ok: true, settings: agent.settingsView(), conversations: agent.list() });
       }
       if (pathname === "/ui/api/agent/usage" && req.method === "GET") {
-        const cloud = options.cloudBrowser ? options.cloudConnection?.client : undefined;
+        const cloud = options.cloudConnection?.accountId() ? options.cloudConnection.client : undefined;
         if (!cloud) return noStoreJson({ ok: true, usage: null });
         try {
           return noStoreJson({ ok: true, usage: await cloud.aiUsage() });
@@ -1261,7 +1261,7 @@ export async function handleUiRequest(
         if (typeof body.email !== "string" || typeof body.password !== "string") {
           return Response.json({ ok: false, error: "email and password are required" }, { status: 400 });
         }
-        if (!options.cloudConnection || !options.pendingSync) {
+        if (!options.cloudConnection) {
           return Response.json({ ok: false, error: "AliasMode Cloud connection is unavailable" }, { status: 503 });
         }
         if (!options.cloudAuth.canSignIn()) {
@@ -1269,9 +1269,6 @@ export async function handleUiRequest(
             { ok: false, error: "Sign out before signing in to another Cloud account" },
             { status: 409 },
           );
-        }
-        if (body.queueKey !== undefined && (typeof body.queueKey !== "string" || !body.queueKey)) {
-          return Response.json({ ok: false, error: "stored queue encryption key is invalid" }, { status: 400 });
         }
         try {
           const result = await options.cloudAuth.signIn(body.email, body.password);
@@ -1320,12 +1317,8 @@ export async function handleUiRequest(
             { status: 409 },
           );
         }
-        if (body.resumeLifecycle !== undefined && typeof body.resumeLifecycle !== "boolean") {
-          return Response.json({ ok: false, error: "resumeLifecycle must be boolean" }, { status: 400 });
-        }
         let stage: CloudRestoreStage = "auth_refresh";
         try {
-          const priorAccountId = options.cloudConnection.accountId();
           const result = await options.cloudAuth.restore(body.refreshToken);
           if (!transitionCurrent()) {
             return Response.json({ ok: false, error: "Cloud authentication was cancelled" }, { status: 409 });
@@ -1360,8 +1353,7 @@ export async function handleUiRequest(
           const failure = cloudRestoreFailure(error, stage);
           if (!failure.retryable) {
             await options.mcpTunnel?.disconnect();
-            options.pendingSync.close();
-            options.cloudConnection.clearDevice();
+                options.cloudConnection.clearDevice();
             await options.cloudAuth.clearStoredSession().catch(() => {});
           }
           return Response.json(failure, { status: failure.retryable ? 503 : 401 });
@@ -1396,20 +1388,12 @@ export async function handleUiRequest(
       }
       if (pathname === "/ui/api/cloud-auth/forget") {
         await options.mcpTunnel?.disconnect();
-        options.pendingSync?.close();
         options.cloudConnection?.clearDevice();
         await options.cloudAuth.clearStoredSession();
         return Response.json({ ok: true });
       }
       if (pathname === "/ui/api/cloud-auth/signout") {
         await options.mcpTunnel?.disconnect();
-        if (options.cloudBrowser && !await options.cloudBrowser.releaseAll()) {
-          options.mcpTunnel?.refresh();
-          return Response.json(
-            { ok: false, error: "Cloud browsers could not be closed safely" },
-            { status: 409 },
-          );
-        }
         options.pendingSync?.close();
         options.cloudConnection?.clearDevice();
         await options.cloudAuth.signOut();
@@ -1661,7 +1645,7 @@ export async function handleUiRequest(
     if (req.method !== "POST") return noStoreJson({ ok: false, error: "POST is required" }, 405);
     const rejected = rejectUntrustedJsonMutation(req);
     if (rejected) return rejected;
-    const marked = await handleProxyMarkRequest(req, store, options.cloudBrowser ? options.cloudConnection?.accountId() : undefined);
+    const marked = await handleProxyMarkRequest(req, store, options.cloudConnection?.accountId());
     if (marked) return marked;
     if (options.cloudBrowser && !options.cloudConnection) return noStoreJson({ ok: false, error: "Cloud connection is unavailable" }, 503);
     return handleProxyToolsRequest(req, store, launcher, options);

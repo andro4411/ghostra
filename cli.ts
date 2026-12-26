@@ -2879,9 +2879,9 @@ async function main() {
     }
     case "serve": {
       const store = new ProfileStore(dbPath);
-      const launcher = makeLauncher(store, rest, savedMode.mode === "cloud", profileDataRoot, undefined, paths.runtimes);
+      const launcher = makeLauncher(store, rest, false, profileDataRoot, undefined, paths.runtimes);
       await launcher.reconcileOrphans();
-      if (savedMode.mode !== "cloud") await launcher.certifySurvivors();
+      await launcher.certifySurvivors();
       startMemoryAttributionLog();
       prefetchBrowserRuntimes(launcher, store);
       serveDashboard({
